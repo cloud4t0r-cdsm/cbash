@@ -4,13 +4,16 @@ Projet F-1 : variables shell partagées entre bash de machines différentes,
 au-dessus de la bibliothèque de transport [`libcdsm`](../libcdsm) (dépôt
 `cdsm/libcdsm`).
 
-**Statut : M0 terminé (2026-12-14).** L'arbitrage de conception est rendu ;
+**Statut : M1 terminé (2026-12-14).** L'arbitrage de conception est rendu ;
 voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 **M0 livré** : `libvars` (table TLV, budget, merge LWW), `cdsm-agent` (RPC
-Unix), builtin `shared_export`/`shared_sync`, test deux shells. Totaux :
-367 assertions table/merge, 57 RPC, 8 builtin ; ASan/UBSan propres.
-Prochain jalon : **M1** (hook de merge dans `libcdsm` + convergence
-multi-nœuds).
+Unix), builtin `shared_export`/`shared_sync`, test deux shells.
+**M1 livré** : hook de merge `cdsm_set_merge_fn` dans `libcdsm`, transport
+`cdsm-agent` ↔ `libcdsm` (layout SHM `[u32 len][wire libvars]`), convergence
+multi-nœuds LWW testée en loopback (12 assertions). Totaux : 367 table/merge,
+57 RPC, 8 builtin, 12 transport ; ASan/UBSan propres.
+Prochain jalon : **M2** (robustesse : redémarrage agent/`max_seen`, `SUBSCRIBE`/
+`NOTIFY`, GC des tombes).
 
 ## Architecture retenue
 
@@ -41,7 +44,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 | Dossier | Rôle | Jalon |
 |---|---|---|
 | `libvars/` | Table TLV de variables : sérialisation, budget, merge LWW pur (indépendant de bash et du réseau) | M0 |
-| `agent/` | `cdsm-agent` : démon local, RPC socket Unix, branchement `libcdsm` | **M0 fait** (RPC seul) |
+| `agent/` | `cdsm-agent` : démon local, RPC socket Unix, transport `libcdsm` + hook merge | **M0/M1 faits** |
 | `builtin/` | `sharedvars.so` : `enable -f`, `shared_export` + `shared_sync` | **M0 fait** (reste `unset/list/status`, M3) |
 | `tests/` | Tests unitaires de fusion + scénarios bash | M0+ |
 | `packaging/` | Paquets et service `systemd --user` | M3 |
@@ -51,11 +54,15 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 ## Compilation et tests (libvars)
 
 ```sh
-make check         # test_vars, 367 assertions attendues
-make check-asan    # ASan + UBSan + LeakSanitizer
-make check-agent   # RPC agent, 57 assertions attendues
-make check-builtin # builtin + deux shells, 8 assertions attendues
+make check            # test_vars, 367 assertions attendues
+make check-asan       # ASan + UBSan + LeakSanitizer
+make check-agent      # RPC agent, 57 assertions attendues
+make check-builtin    # builtin + deux shells, 8 assertions attendues
+make check-transport  # deux agents loopback libcdsm, 12 assertions (~20 s)
 ```
+
+Le transport lie `../libcdsm/build/src/.libs/libcdsm` par défaut
+(`CDSM_DIR=...` pour surcharger) ; construire `libcdsm` avant.
 
 `include/cbash_vars.h` documente l'API. Format filaire v1 : en-tête 24 o
 (`CBV1`, format, budget, max_seen, count) + entrées triées par nom

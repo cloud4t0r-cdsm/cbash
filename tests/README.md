@@ -1,5 +1,10 @@
 # tests — oracles cbash
 
+- Transport M1 (`test_transport.py`, **12 assertions**, ~20 s) : deux agents
+  loopback (`127.99.0.1/.2`, segments SHM suffixés, port 9810), clés
+  concurrentes conservées, même clé → même gagnant LWW des deux côtés,
+  tombstone propagée, `shared_export` sur A → `shared_sync` sur B.
+
 - Tests unitaires `libvars` (`test_vars`, **367 assertions**) : sérialisation,
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
   clés concurrentes, même clé, tombstones, résurrection), budget mismatch et

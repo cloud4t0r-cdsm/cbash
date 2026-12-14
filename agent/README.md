@@ -2,7 +2,15 @@
 
 Un agent système par couple (machine, cluster) (jalon M0/M2).
 **M0 : RPC Unix et table libvars en mémoire implémentés et testés**
-(`make check-agent`, 57 assertions). Le branchement `libcdsm` arrive en M1.
+(`make check-agent`, 57 assertions).
+**M1 : transport `libcdsm` + hook de merge** (`--token/--cidr/--port`) ;
+convergence multi-nœuds testée en loopback (`make check-transport`,
+12 assertions). Sans ces options, l'agent reste en mode standalone M0.
+
+Layout du segment : `[u32 wire_len LE][wire libvars][zeros]`. Le hook
+`cdsm_set_merge_fn` (appelé sous `cdsm_shm_lock`) fusionne la table distante
+dans `libvars`, réécrit le segment et retourne « changé » pour la rediffusion.
+Ordre des verrous : verrou SHM `libcdsm` puis `st.lock` (table vars).
 
 Responsabilités :
 

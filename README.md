@@ -1,0 +1,65 @@
+# cbash — variables bash partagées entre machines
+
+Projet F-1 : variables shell partagées entre bash de machines différentes,
+au-dessus de la bibliothèque de transport [`libcdsm`](../libcdsm) (dépôt
+`cdsm/libcdsm`).
+
+**Statut : squelette initial (2026-12-14), aucune ligne de code.** L'arbitrage
+de conception est rendu ; voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
+Prochain jalon : **M0 — prototype mono-machine**.
+
+## Architecture retenue
+
+```
+bash A ─┐
+bash B ─┼─ socket Unix ─► cdsm-agent ─► libcdsm ─► LAN
+bash C ─┘  (1 par machine/cluster)
+```
+
+- **Agent par machine** (`cdsm-agent`) : détient le segment et les threads
+  réseau, expose une table de variables en mémoire via socket Unix
+  (`$XDG_RUNTIME_DIR`, 0600, `SO_PEERCRED`).
+- **Merge LWW par clé** `(version Lamport, origine)` avec hook de merge dans
+  `libcdsm` ; le `memcpy` reste le comportement par défaut de la lib.
+- **Sérialisation complète** de la table dans le segment, budget 1 Mio par
+  défaut, identique sur le cluster.
+- **Builtin chargeable** (`enable -f`) d'abord, clone patché de bash ensuite.
+- **Auto-spawn** de l'agent par le builtin s'il est absent.
+
+Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
+
+## Arborescence
+
+| Dossier | Rôle | Jalon |
+|---|---|---|
+| `libvars/` | Table TLV de variables : sérialisation, budget, merge LWW pur (indépendant de bash et du réseau) | M0 |
+| `agent/` | `cdsm-agent` : démon local, RPC socket Unix, branchement `libcdsm` | M0 |
+| `builtin/` | `sharedvars.so` : `enable -f`, `shared_export`, `shared_unset`, `shared_get`, `shared_list`, `shared_sync`, `shared_status` | M0/M3 |
+| `tests/` | Tests unitaires de fusion + scénarios bash | M0+ |
+| `packaging/` | Paquets et service `systemd --user` | M3 |
+| `bash/` | Clone de bash patché (`declare -c`) | M4 |
+| `docs/` | Conception, dont `DESIGN_F1.md` | — |
+
+## Dépendances
+
+- `libcdsm` ≥ version à fixer (via `pkg-config libcdsm`), MIT.
+- `bash-devel` système pour compiler le builtin (contrôle de version au
+  build, test `enable -f`).
+- OpenSSL ≥ 3.2 et zlib (transitivement via `libcdsm`), pthread.
+- Linux (POSIX), socket Unix et `SO_PEERCRED`.
+
+## Feuille de route
+
+| Jalon | Contenu |
+|---|---|
+| **M0** | Table TLV + merge LWW + tests de propriétés ; agent + RPC Unix ; builtin minimal `shared_export`/`shared_sync` ; test deux shells mono-machine. |
+| **M1** | Hook de merge dans `libcdsm` ; scénario multi-nœuds loopback/netns ; convergence de variables concurrentes. |
+| **M2** | Robustesse : redémarrage agent (`max_seen`), budget, tombstones, erreurs, abonnements. |
+| **M3** | Builtin complet (`unset`, `list`, `status`, `PROMPT_COMMAND`, complétion), packaging. |
+| **M4** | Clone de bash patché (`declare -c`), UX transparente. |
+
+## Licence
+
+**GPLv3** — voir [LICENSE](LICENSE).
+`libcdsm` reste distribué sous licence MIT ; il est consommé comme
+dépendance externe via `pkg-config`.

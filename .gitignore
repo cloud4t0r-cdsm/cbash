@@ -1,0 +1,25 @@
+# Builds
+build/
+build-*/
+*.o
+*.lo
+*.la
+*.so
+*.so.*
+.deps/
+.libs/
+autom4te.cache/
+config.h
+config.h.in
+config.log
+config.status
+configure
+Makefile
+Makefile.in
+aclocal.m4
+stamp-h1
+
+# Éditeurs / divers
+*~
+*.swp
+core

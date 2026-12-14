@@ -78,6 +78,18 @@ Le transport lie `../libcdsm/build/src/.libs/libcdsm` par défaut
 (`name_len`, flags, value_len, version, origin[16], name, value), entiers
 little-endian. Une tombe a `flags=1` et `value_len=0`.
 
+## CI GitLab
+
+`.gitlab-ci.yml` définit trois jobs : `build-job`, `unit-test-job`
+(`make check`, `make check-asan`) et `integration-job` (`check-agent`,
+`check-builtin`, `check-socket`, `check-transport`). Chaque job clone
+`cdsm/libcdsm` via `CI_JOB_TOKEN` (allowlist du projet libcdsm), l'installe
+dans un répertoire de job puis compile `cbash` avec `CDSM_DIR=...`.
+
+Pipeline **293** (`b98487c`, 2026-12-14) : **success 3/3** — build OK,
+`test_vars` 367 assertions normal + ASan, `test_agent` 64, `test_builtin` 11,
+`test_socket_activation` PASS, `test_transport` 17.
+
 ## Dépendances
 
 - `libcdsm` ≥ version à fixer (via `pkg-config libcdsm`), MIT.

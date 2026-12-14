@@ -4,6 +4,9 @@
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
   clés concurrentes, même clé, tombstones, résurrection), budget mismatch et
   trames malformées. `make check-asan` ajoute ASan/UBSan/LeakSanitizer.
+- Builtin (`test_builtin.sh`, **8 assertions**) : `enable -f`, `shared_export`
+  local + export env, `shared_sync` depuis un autre shell, multi-variables,
+  nom invalide, `CBASH_SOCKET` absent, agent absent, arrêt propre.
 - Tests RPC agent (`test_agent.py`, **57 assertions**) : `PING`, `SET`, `DEL`,
   `GET` (tombe comprise), `LIST` (wire libvars), `STATUS`, noms/valeurs
   invalides, trames malformées, budget serré, refus d'un second agent sur le

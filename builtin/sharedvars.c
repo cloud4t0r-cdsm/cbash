@@ -1,0 +1,173 @@
+/* sharedvars.so — builtin bash chargeable pour cbash (M0).
+ *
+ * Commandes :
+ *   shared_export NAME=VALUE   écrit dans l'agent et crée la variable locale
+ *                              (attribut exporté)
+ *   shared_sync                relit la table de l'agent et applique les
+ *                              variables non supprimées
+ *
+ * Le socket de l'agent est lu dans CBASH_SOCKET (mode développement ; le
+ * service systemd fournira le chemin en production).
+ */
+#include "config.h"   /* en-tête bash : définit _GNU_SOURCE avant les libc */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <setjmp.h>
+
+#include "cbash_client.h"
+#include "cbash_rpc.h"
+#include "cbash_vars.h"
+
+#include "builtins.h"
+#include "shell.h"
+#include "variables.h"
+#include "builtins/common.h"
+
+static const char *agent_socket(void) {
+    const char *p = getenv("CBASH_SOCKET");
+    return (p && *p) ? p : NULL;
+}
+
+static int apply_local(const char *name, const char *value) {
+    SHELL_VAR *v = bind_variable(name, value, 0);
+    if (!v) {
+        builtin_error("impossible de definir la variable locale %s", name);
+        return EXECUTION_FAILURE;
+    }
+    set_auto_export(v);
+    return EXECUTION_SUCCESS;
+}
+
+int shared_export_builtin(WORD_LIST *list) {
+    if (!list) {
+        builtin_error("usage: shared_export NAME=VALUE ...");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+
+    int rc = EXECUTION_SUCCESS;
+    for (WORD_LIST *w = list; w; w = w->next) {
+        char *arg = w->word->word;
+        if (!arg) { rc = EXECUTION_FAILURE; continue; }
+        char *eq = strchr(arg, '=');
+        if (!eq || eq == arg) {
+            builtin_error("shared_export: attendu NAME=VALUE, recu '%s'", arg);
+            rc = EXECUTION_FAILURE;
+            continue;
+        }
+        char *name = strndup(arg, (size_t)(eq - arg));
+        if (!name) { rc = EXECUTION_FAILURE; continue; }
+        uint64_t version = 0;
+        int st = cbash_rpc_set(fd, name, eq + 1, strlen(eq + 1), &version);
+        if (st != 0) {
+            builtin_error("shared_export %s: %s", name, cbash_vars_strerror(st));
+            free(name);
+            rc = EXECUTION_FAILURE;
+            continue;
+        }
+        if (apply_local(name, eq + 1) != EXECUTION_SUCCESS) rc = EXECUTION_FAILURE;
+        free(name);
+    }
+    maybe_make_export_env();
+    cbash_rpc_close(fd);
+    return rc;
+}
+
+int shared_sync_builtin(WORD_LIST *list) {
+    if (list) {
+        builtin_error("usage: shared_sync");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+    uint32_t budget = 0;
+    int st = cbash_rpc_status(fd, NULL, NULL, &budget);
+    if (st != 0) {
+        builtin_error("shared_sync: statut agent: %s", cbash_vars_strerror(st));
+        cbash_rpc_close(fd);
+        return EXECUTION_FAILURE;
+    }
+    unsigned char *wire = NULL;
+    size_t wlen = 0;
+    st = cbash_rpc_list(fd, &wire, &wlen);
+    cbash_rpc_close(fd);
+    if (st != 0) {
+        builtin_error("shared_sync: liste agent: %s", cbash_vars_strerror(st));
+        free(wire);
+        return EXECUTION_FAILURE;
+    }
+    cbash_vars_t *remote = NULL;
+    st = cbash_vars_deserialize(wire, wlen, budget, &remote);
+    free(wire);
+    if (st != 0) {
+        builtin_error("shared_sync: table invalide: %s", cbash_vars_strerror(st));
+        return EXECUTION_FAILURE;
+    }
+
+    int rc = EXECUTION_SUCCESS;
+    for (size_t i = 0; i < cbash_vars_count(remote); i++) {
+        cbash_vars_entry_view_t e;
+        if (cbash_vars_at(remote, i, &e) != 0) continue;
+        if (e.deleted) continue;   /* M0 : pas de désabonnement local */
+        if (e.value_len > 0) {
+            char *val = malloc(e.value_len + 1);
+            if (!val) { rc = EXECUTION_FAILURE; continue; }
+            memcpy(val, e.value, e.value_len);
+            val[e.value_len] = '\0';
+            if (apply_local(e.name, val) != EXECUTION_SUCCESS) rc = EXECUTION_FAILURE;
+            free(val);
+        } else {
+            if (apply_local(e.name, "") != EXECUTION_SUCCESS) rc = EXECUTION_FAILURE;
+        }
+    }
+    maybe_make_export_env();
+    cbash_vars_free(remote);
+    return rc;
+}
+
+static char *shared_export_doc[] = {
+    "Ecrit NAME=VALUE dans l'agent cbash et cree la variable shell locale",
+    "avec l'attribut exporte.",
+    NULL
+};
+struct builtin shared_export_struct = {
+    "shared_export",
+    shared_export_builtin,
+    BUILTIN_ENABLED,
+    shared_export_doc,
+    "shared_export NAME=VALUE ...",
+    NULL
+};
+
+static char *shared_sync_doc[] = {
+    "Relit la table de l'agent cbash et applique les variables non supprimees.",
+    NULL
+};
+struct builtin shared_sync_struct = {
+    "shared_sync",
+    shared_sync_builtin,
+    BUILTIN_ENABLED,
+    shared_sync_doc,
+    "shared_sync",
+    NULL
+};

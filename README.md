@@ -4,12 +4,13 @@ Projet F-1 : variables shell partagées entre bash de machines différentes,
 au-dessus de la bibliothèque de transport [`libcdsm`](../libcdsm) (dépôt
 `cdsm/libcdsm`).
 
-**Statut : M0 en cours (2026-12-14).** L'arbitrage de conception est rendu ;
+**Statut : M0 terminé (2026-12-14).** L'arbitrage de conception est rendu ;
 voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
-**`libvars` et `cdsm-agent` (RPC Unix) sont implémentés et testés** :
-367 assertions pour la table/merge, 57 assertions pour le RPC en conditions
-réelles, ASan/UBSan propres. Restent pour M0 : builtin minimal
-(`shared_export`/`shared_sync`) et scénario deux shells.
+**M0 livré** : `libvars` (table TLV, budget, merge LWW), `cdsm-agent` (RPC
+Unix), builtin `shared_export`/`shared_sync`, test deux shells. Totaux :
+367 assertions table/merge, 57 RPC, 8 builtin ; ASan/UBSan propres.
+Prochain jalon : **M1** (hook de merge dans `libcdsm` + convergence
+multi-nœuds).
 
 ## Architecture retenue
 
@@ -41,7 +42,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 |---|---|---|
 | `libvars/` | Table TLV de variables : sérialisation, budget, merge LWW pur (indépendant de bash et du réseau) | M0 |
 | `agent/` | `cdsm-agent` : démon local, RPC socket Unix, branchement `libcdsm` | **M0 fait** (RPC seul) |
-| `builtin/` | `sharedvars.so` : `enable -f`, `shared_export`, `shared_unset`, `shared_get`, `shared_list`, `shared_sync`, `shared_status` | M0/M3 |
+| `builtin/` | `sharedvars.so` : `enable -f`, `shared_export` + `shared_sync` | **M0 fait** (reste `unset/list/status`, M3) |
 | `tests/` | Tests unitaires de fusion + scénarios bash | M0+ |
 | `packaging/` | Paquets et service `systemd --user` | M3 |
 | `bash/` | Clone de bash patché (`declare -c`) | M4 |
@@ -50,9 +51,10 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 ## Compilation et tests (libvars)
 
 ```sh
-make check        # test_vars, 367 assertions attendues
-make check-asan   # ASan + UBSan + LeakSanitizer
-make check-agent  # RPC agent, 57 assertions attendues
+make check         # test_vars, 367 assertions attendues
+make check-asan    # ASan + UBSan + LeakSanitizer
+make check-agent   # RPC agent, 57 assertions attendues
+make check-builtin # builtin + deux shells, 8 assertions attendues
 ```
 
 `include/cbash_vars.h` documente l'API. Format filaire v1 : en-tête 24 o

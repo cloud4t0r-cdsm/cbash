@@ -13,7 +13,9 @@
 - Socket activation (`test_socket_activation.sh`) : `systemd-socket-activate`
   fournit `LISTEN_FDS`, l'agent sert le RPC via le fd hérité.
 - Auth par groupe : vérifiée manuellement avec `setpriv` (client uid 0,
-  gid du groupe autorisé → accepté ; gid hors groupe → refusé).
+  gid du groupe autorisé → accepté ; gid hors groupe → refusé) et avec un
+  second compte local réel (uid 1002, gid autorisé) → accepté.
+- Unités systemd : `systemd-analyze verify --root=<staging>` OK.
 - Builtin (`test_builtin.sh`, **11 assertions**) : `enable -f`, `shared_export`
   local + export env, `shared_sync` depuis un autre shell, multi-variables,
   `shared_get`, `shared_status`, `shared_list`, `shared_unset` (sans

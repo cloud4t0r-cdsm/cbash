@@ -43,8 +43,10 @@ via `LISTEN_FDS` et ne recrée pas le socket.
   aux ports `port`/`port+1`/`port+2` (pas de `PrivateIPC` dans l'unité).
 - Plusieurs clusters = plusieurs instances `%i` (fichier env et socket
   distincts).
-- Le test multi-uid réel sous systemd (deux uid membres de `cdsm`) reste à
-  exécuter sur une machine avec systemd ; le test local `make check-socket`
-  couvre la socket activation avec un seul uid. L'autorisation par groupe
-  (`SO_PEERCRED`/`SO_PEERGROUPS`) a été vérifiée avec `setpriv` : un client
-  d'un autre uid mais du bon gid est accepté, un uid hors groupe est refusé.
+- Le test local `make check-socket` couvre la socket activation
+  (`systemd-socket-activate`) ; `systemd-analyze verify --root=<staging>` valide
+  les unités avec le binaire installé.
+- L'autorisation par groupe (`SO_PEERCRED`/`SO_PEERGROUPS`) a été vérifiée avec
+  `setpriv` et avec un second compte local réel (uid 1002, gid du groupe
+  autorisé) : accepté ; uid hors groupe : refusé. Le scénario complet
+  systemd + deux comptes membres de `cdsm` reste à rejouer sur la cible.

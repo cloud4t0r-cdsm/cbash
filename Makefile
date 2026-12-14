@@ -16,7 +16,7 @@ CDSM_INC := -I$(CDSM_DIR)/include
 CDSM_LIBDIR := $(abspath $(CDSM_DIR)/build/src/.libs)
 CDSM_LIBS := -L$(CDSM_LIBDIR) -lcdsm -Wl,-rpath,$(CDSM_LIBDIR) -lssl -lcrypto -lz -lpthread
 
-.PHONY: all check check-asan check-agent check-builtin check-transport check-socket clean
+.PHONY: all check check-all check-asan check-agent check-builtin check-transport check-socket clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
 
@@ -60,6 +60,8 @@ check-transport: $(AGENT) $(BUILTIN) tests/test_transport.py tests/test_agent.py
 
 check-socket: $(AGENT) $(BUILTIN) tests/test_socket_activation.sh
 	bash tests/test_socket_activation.sh ./$(AGENT) $(abspath $(BUILTIN))
+
+check-all: check check-asan check-agent check-builtin check-socket check-transport
 
 check-asan: | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -g -O1 -fno-omit-frame-pointer \

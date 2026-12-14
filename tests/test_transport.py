@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""test_transport.py — M1 : deux agents cbash reliés par libcdsm (loopback).
+
+Vérifie : fusion LWW de clés concurrentes, convergence des tables, tombstone,
+et un aller-retour builtin (shared_export -> shared_sync distant).
+"""
+import os
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from test_agent import HDR, LIST, SET, GET, DEL, request, pack_name, parse_wire, wait_socket
+
+fails = 0
+checks = 0
+
+
+def ck(cond, label):
+    global fails, checks
+    checks += 1
+    if not cond:
+        print(f"FAIL: {label}")
+        fails += 1
+
+
+def rpc(path, typ, payload=b""):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(path)
+    try:
+        return request(s, typ, payload)
+    finally:
+        s.close()
+
+
+def rpc_set(path, name, value):
+    st, body = rpc(path, SET, pack_name(name) + struct.pack("<I", len(value)) + value)
+    return st
+
+
+def list_entries(path):
+    st, body = rpc(path, LIST)
+    if st != 0:
+        return None
+    _, _, entries = parse_wire(body)
+    return entries
+
+
+def wait_both(sock_a, sock_b, pred, label, timeout=25.0):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        last = (ea, eb)
+        if ea is not None and eb is not None and pred(ea, eb):
+            return True
+        time.sleep(0.2)
+    print(f"FAIL: {label} (timeout) dernier etat A={last[0]} B={last[1] if last else None}")
+    global fails
+    fails += 1
+    return False
+
+
+def run_builtin(builtin, sock, code):
+    script = (f"enable -f '{builtin}' shared_export; "
+              f"enable -f '{builtin}' shared_sync; {code}")
+    env = dict(os.environ)
+    env["CBASH_SOCKET"] = sock
+    r = subprocess.run(["bash", "--noprofile", "--norc", "-c", script],
+                       env=env, capture_output=True, text=True, timeout=10)
+    return r.returncode, r.stdout, r.stderr
+
+
+def main():
+    if len(sys.argv) != 3:
+        print("usage: test_transport.py AGENT BUILTIN")
+        return 2
+    agent = os.path.abspath(sys.argv[1])
+    builtin = os.path.abspath(sys.argv[2])
+
+    token = secrets.token_hex(16)
+    cidr = "127.99.0.0/30"
+    port = "9810"
+    procs = []
+    with tempfile.TemporaryDirectory(prefix="cbash-m1-") as td:
+        sock_a = os.path.join(td, "a.sock")
+        sock_b = os.path.join(td, "b.sock")
+
+        def start(ip, tag, sock, logname):
+            env = dict(os.environ)
+            env.update({
+                "CDSM_LAB_LOCAL_IP": ip,
+                "CDSM_LAB_SHM_TAG": tag,
+                "CDSM_INIT_TIMEOUT_MS": "1500",
+            })
+            log = open(os.path.join(td, logname), "wb")
+            p = subprocess.Popen(
+                [agent, "--socket", sock, "--token", token, "--cidr", cidr,
+                 "--port", port, "--budget", "4096"],
+                env=env, cwd=td, stdout=log, stderr=log)
+            procs.append((p, log))
+            return p
+
+        start("127.99.0.1", f"m1a{os.getpid()}", sock_a, "a.log")
+        ck(wait_socket(sock_a, 10.0), "agent A pret")
+        start("127.99.0.2", f"m1b{os.getpid()}", sock_b, "b.log")
+        ck(wait_socket(sock_b, 10.0), "agent B pret")
+
+        # Laisser aux deux agents le temps d'un scan (10 s) pour se découvrir.
+        time.sleep(12.0)
+
+        ck(rpc_set(sock_a, "AKEY", b"un") == 0, "SET AKEY sur A")
+        ck(rpc_set(sock_b, "BKEY", b"deux") == 0, "SET BKEY sur B")
+        wait_both(sock_a, sock_b,
+                  lambda a, b: "AKEY" in a and "BKEY" in a and
+                               "AKEY" in b and "BKEY" in b,
+                  "convergence de cles concurrentes")
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        if ea and eb and "AKEY" in ea and "BKEY" in ea and "AKEY" in eb and "BKEY" in eb:
+            ck(ea["AKEY"][2] == b"un" and eb["AKEY"][2] == b"un", "valeur AKEY sur A et B")
+            ck(ea["BKEY"][2] == b"deux" and eb["BKEY"][2] == b"deux", "valeur BKEY sur A et B")
+
+        # Même clé en concurrence : les deux doivent converger vers la même
+        # valeur (gagnant LWW déterministe).
+        ck(rpc_set(sock_a, "X", b"fromA") == 0, "SET X sur A")
+        ck(rpc_set(sock_b, "X", b"fromB") == 0, "SET X sur B")
+        wait_both(sock_a, sock_b,
+                  lambda a, b: "X" in a and "X" in b and a["X"][2] == b["X"][2],
+                  "convergence meme cle X")
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        if ea and eb and "X" in ea and "X" in eb:
+            ck(ea["X"][2] == eb["X"][2] and ea["X"][2] in (b"fromA", b"fromB"),
+               "gagnant LWW identique sur A et B")
+
+        # Tombstone propagée.
+        st, _ = rpc(sock_a, DEL, pack_name("AKEY"))
+        ck(st == 0, "DEL AKEY sur A")
+        wait_both(sock_a, sock_b,
+                  lambda a, b: "AKEY" in a and "AKEY" in b and
+                               (a["AKEY"][0] & 1) and (b["AKEY"][0] & 1),
+                  "propagation tombstone AKEY")
+
+        # Aller-retour builtin : export sur A, sync sur B.
+        rc, out, err = run_builtin(builtin, sock_a, "shared_export ZED=omega; printf '%s' \"$ZED\"")
+        ck(rc == 0 and out == "omega", "builtin shared_export sur A")
+        deadline = time.time() + 20.0
+        seen = False
+        last_out = ""
+        while time.time() < deadline:
+            rc, out, err = run_builtin(builtin, sock_b, "shared_sync; printf '%s' \"$ZED\"")
+            last_out = out
+            if rc == 0 and out == "omega":
+                seen = True
+                break
+            time.sleep(0.5)
+        ck(seen, f"builtin shared_sync sur B (dernier='{last_out}')")
+
+        for p, log in procs:
+            if p.poll() is None:
+                p.terminate()
+            try:
+                p.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                p.kill(); p.wait()
+            log.close()
+        procs.clear()
+
+        if fails:
+            for name in ("a.log", "b.log"):
+                path = os.path.join(td, name)
+                print(f"--- {name} ---")
+                print(open(path, encoding="utf-8", errors="replace").read()[-2000:])
+
+    if fails:
+        print(f"test_transport : {fails} FAIL / {checks} assertions")
+        return 1
+    print(f"test_transport : PASS ({checks} assertions)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

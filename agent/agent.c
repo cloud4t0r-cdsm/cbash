@@ -1,12 +1,14 @@
 #define _GNU_SOURCE
 #include "cbash_vars.h"
 #include "cbash_rpc.h"
+#include "libcdsm.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <grp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -24,6 +26,12 @@
 #define AGENT_IO_TIMEOUT_S 2
 
 static volatile sig_atomic_t stop_requested = 0;
+
+typedef struct {
+    cbash_vars_t *vars;
+    pthread_mutex_t lock;      /* ordre : lock SHM libcdsm -> lock vars */
+    cdsm_shm_info_t *inst;     /* NULL = mode standalone M0 (sans réseau) */
+} agent_state_t;
 
 static void on_signal(int sig) {
     (void)sig;
@@ -77,6 +85,63 @@ static int random_origin(uint8_t origin[CBASH_ORIGIN_SIZE]) {
         got += (size_t)r;
     }
     return 0;
+}
+
+/* Écrit la table dans le segment, layout agent :
+ *   [u32 wire_len LE][wire libvars][zeros jusqu'a shm_size]
+ * Appelé avec le verrou SHM (si transport) ET st->lock détenus. */
+static int sync_shm_locked(agent_state_t *st) {
+    if (!st->inst) return CBASH_VARS_OK;
+    unsigned char *wire = NULL;
+    size_t wlen = 0;
+    int rc = cbash_vars_serialize(st->vars, &wire, &wlen);
+    if (rc != CBASH_VARS_OK) return rc;
+    size_t cap = st->inst->shm_size;
+    if (cap < 4 || wlen > cap - 4 || wlen > UINT32_MAX) {
+        free(wire);
+        return CBASH_VARS_ERR_BUDGET;
+    }
+    unsigned char *dst = st->inst->shm_ptr;
+    cbr_put_le32(dst, (uint32_t)wlen);
+    memcpy(dst + 4, wire, wlen);
+    if (4 + wlen < cap) memset(dst + 4 + wlen, 0, cap - 4 - wlen);
+    free(wire);
+    return CBASH_VARS_OK;
+}
+
+/* Hook appelé par libcdsm SOUS cdsm_shm_lock : fusionne la table distante
+   (wire libvars précédé de sa longueur) et réécrit le segment. */
+static int agent_merge_cb(void *ctx, const unsigned char *remote, size_t remote_len) {
+    agent_state_t *st = ctx;
+    if (!st || !remote || remote_len < 4) return CBASH_RPC_ERR_PROTO;
+    uint32_t wlen = cbr_get_le32(remote);
+    if ((size_t)wlen > remote_len - 4) return CBASH_RPC_ERR_PROTO;
+
+    pthread_mutex_lock(&st->lock);
+    int changed = 0;
+    int rc = cbash_vars_merge_ex(st->vars, remote + 4, wlen, &changed);
+    if (rc == CBASH_VARS_OK) {
+        int wrc = sync_shm_locked(st);
+        if (wrc != CBASH_VARS_OK) {
+            logmsg("cdsm-agent: ecriture SHM apres merge impossible: %s",
+                   cbash_vars_strerror(wrc));
+            rc = wrc;
+        }
+    }
+    pthread_mutex_unlock(&st->lock);
+    return (rc == CBASH_VARS_OK) ? changed : rc;
+}
+
+/* Verrouillage ordonné des écritures locales : SHM puis vars. */
+static int local_write_begin(agent_state_t *st) {
+    if (st->inst && cdsm_shm_lock(st->inst) != 0) return CBASH_RPC_ERR_IO;
+    pthread_mutex_lock(&st->lock);
+    return CBASH_VARS_OK;
+}
+
+static void local_write_end(agent_state_t *st) {
+    pthread_mutex_unlock(&st->lock);
+    if (st->inst) cdsm_shm_unlock(st->inst);
 }
 
 /* Autorise le propriétaire de l'agent et les membres du groupe autorisé.
@@ -142,7 +207,7 @@ static int parse_name(const unsigned char *p, size_t len,
     return 0;
 }
 
-static int handle_request(int cfd, cbash_vars_t *vars,
+static int handle_request(int cfd, agent_state_t *st,
                           uint16_t type, const unsigned char *payload, uint32_t len) {
     int32_t status = CBASH_VARS_OK;
     unsigned char extra[20];
@@ -166,7 +231,18 @@ static int handle_request(int cfd, cbash_vars_t *vars,
             }
             const void *value = vlen ? payload + used + 4 : NULL;
             uint64_t version = 0;
-            status = cbash_vars_set(vars, name, value, vlen, &version);
+            int lrc = local_write_begin(st);
+            if (lrc != CBASH_VARS_OK) { status = lrc; break; }
+            status = cbash_vars_set(st->vars, name, value, vlen, &version);
+            if (status == CBASH_VARS_OK) {
+                int wrc = sync_shm_locked(st);
+                if (wrc != CBASH_VARS_OK) {
+                    logmsg("cdsm-agent: ecriture SHM apres SET impossible: %s",
+                           cbash_vars_strerror(wrc));
+                    status = wrc;
+                }
+            }
+            local_write_end(st);
             if (status == CBASH_VARS_OK) {
                 cbr_put_le64(extra, version);
                 elen = 8;
@@ -181,7 +257,18 @@ static int handle_request(int cfd, cbash_vars_t *vars,
                 break;
             }
             uint64_t version = 0;
-            status = cbash_vars_del(vars, name, &version);
+            int lrc = local_write_begin(st);
+            if (lrc != CBASH_VARS_OK) { status = lrc; break; }
+            status = cbash_vars_del(st->vars, name, &version);
+            if (status == CBASH_VARS_OK) {
+                int wrc = sync_shm_locked(st);
+                if (wrc != CBASH_VARS_OK) {
+                    logmsg("cdsm-agent: ecriture SHM apres DEL impossible: %s",
+                           cbash_vars_strerror(wrc));
+                    status = wrc;
+                }
+            }
+            local_write_end(st);
             if (status == CBASH_VARS_OK) {
                 cbr_put_le64(extra, version);
                 elen = 8;
@@ -195,27 +282,38 @@ static int handle_request(int cfd, cbash_vars_t *vars,
                 status = CBASH_RPC_ERR_PROTO;
                 break;
             }
+            unsigned char *buf = NULL;
+            pthread_mutex_lock(&st->lock);
             cbash_vars_entry_view_t e;
-            status = cbash_vars_get(vars, name, &e);
+            status = cbash_vars_get(st->vars, name, &e);
             if (status == CBASH_VARS_OK) {
-                unsigned char *buf = malloc(20 + e.value_len);
-                if (!buf) { status = CBASH_VARS_ERR_NOMEM; break; }
-                memset(buf, 0, 20);
-                buf[0] = e.deleted ? 1 : 0;
-                cbr_put_le64(buf + 4, e.version);
-                cbr_put_le32(buf + 12, (uint32_t)e.value_len);
-                if (e.value_len) memcpy(buf + 20, e.value, e.value_len);
+                buf = malloc(20 + e.value_len);
+                if (!buf) {
+                    status = CBASH_VARS_ERR_NOMEM;
+                } else {
+                    memset(buf, 0, 20);
+                    buf[0] = e.deleted ? 1 : 0;
+                    cbr_put_le64(buf + 4, e.version);
+                    cbr_put_le32(buf + 12, (uint32_t)e.value_len);
+                    if (e.value_len) memcpy(buf + 20, e.value, e.value_len);
+                }
+            }
+            pthread_mutex_unlock(&st->lock);
+            if (status == CBASH_VARS_OK) {
                 int rc = send_status(cfd, type, status, buf, 20 + (uint32_t)e.value_len);
                 free(buf);
                 return rc;
             }
+            free(buf);
             break;
         }
         case CBASH_RPC_LIST: {
             if (len != 0) { status = CBASH_RPC_ERR_PROTO; break; }
             unsigned char *wire = NULL;
             size_t wlen = 0;
-            status = cbash_vars_serialize(vars, &wire, &wlen);
+            pthread_mutex_lock(&st->lock);
+            status = cbash_vars_serialize(st->vars, &wire, &wlen);
+            pthread_mutex_unlock(&st->lock);
             if (status == CBASH_VARS_OK) {
                 int rc = send_status(cfd, type, status, wire, (uint32_t)wlen);
                 free(wire);
@@ -223,13 +321,19 @@ static int handle_request(int cfd, cbash_vars_t *vars,
             }
             break;
         }
-        case CBASH_RPC_STATUS:
+        case CBASH_RPC_STATUS: {
             if (len != 0) { status = CBASH_RPC_ERR_PROTO; break; }
-            cbr_put_le64(extra, cbash_vars_max_seen(vars));
-            cbr_put_le64(extra + 8, (uint64_t)cbash_vars_count(vars));
-            cbr_put_le32(extra + 16, cbash_vars_budget(vars));
+            pthread_mutex_lock(&st->lock);
+            uint64_t max_seen = cbash_vars_max_seen(st->vars);
+            uint64_t count = (uint64_t)cbash_vars_count(st->vars);
+            uint32_t budget = cbash_vars_budget(st->vars);
+            pthread_mutex_unlock(&st->lock);
+            cbr_put_le64(extra, max_seen);
+            cbr_put_le64(extra + 8, count);
+            cbr_put_le32(extra + 16, budget);
             elen = 20;
             break;
+        }
         default:
             status = CBASH_RPC_ERR_PROTO;
             break;
@@ -237,7 +341,7 @@ static int handle_request(int cfd, cbash_vars_t *vars,
     return send_status(cfd, type, status, elen ? extra : NULL, elen);
 }
 
-static void handle_client(int cfd, cbash_vars_t *vars) {
+static void handle_client(int cfd, agent_state_t *st) {
     struct timeval tv;
     tv.tv_sec = AGENT_IO_TIMEOUT_S;
     tv.tv_usec = 0;
@@ -259,7 +363,7 @@ static void handle_client(int cfd, cbash_vars_t *vars) {
         unsigned char *payload = malloc(len ? len : 1);
         if (!payload) break;
         if (len && read_exact(cfd, payload, len) != 0) { free(payload); break; }
-        int rc = handle_request(cfd, vars, type, payload, len);
+        int rc = handle_request(cfd, st, type, payload, len);
         free(payload);
         if (rc != 0) break;
     }
@@ -327,23 +431,48 @@ static int open_listener(const char *path, const char *group_name) {
     return fd;
 }
 
+static void usage(void) {
+    printf("usage: cdsm-agent --socket PATH [--group GROUPE] [--budget OCTETS]\n"
+           "                   [--token TOKEN --cidr CIDR --port PORT]\n");
+}
+
 int main(int argc, char **argv) {
     const char *socket_path = NULL;
     const char *group_name = NULL;
+    const char *token_arg = NULL;
+    const char *cidr_arg = NULL;
+    int port_arg = 0;
+    int have_port = 0;
     uint32_t budget = CBASH_DEFAULT_BUDGET;
 
     static const struct option opts[] = {
         { "socket", required_argument, NULL, 's' },
         { "group",  required_argument, NULL, 'g' },
         { "budget", required_argument, NULL, 'b' },
+        { "token",  required_argument, NULL, 't' },
+        { "cidr",   required_argument, NULL, 'c' },
+        { "port",   required_argument, NULL, 'p' },
         { "help",   no_argument,       NULL, 'h' },
         { NULL, 0, NULL, 0 }
     };
     int opt;
-    while ((opt = getopt_long(argc, argv, "s:g:b:h", opts, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "s:g:b:t:c:p:h", opts, NULL)) != -1) {
         switch (opt) {
             case 's': socket_path = optarg; break;
             case 'g': group_name = optarg; break;
+            case 't': token_arg = optarg; break;
+            case 'c': cidr_arg = optarg; break;
+            case 'p': {
+                char *end = NULL;
+                long v = strtol(optarg, &end, 10);
+                if (!end || *end != '\0' || v < 1 || v > 65533) {
+                    logmsg("cdsm-agent: port invalide: %s", optarg);
+                    return 2;
+                }
+                port_arg = (int)v;
+                have_port = 1;
+                break;
+            }
             case 'b': {
                 char *end = NULL;
                 unsigned long v = strtoul(optarg, &end, 10);
@@ -355,7 +484,7 @@ int main(int argc, char **argv) {
                 break;
             }
             case 'h':
-                printf("usage: cdsm-agent --socket PATH [--group GROUPE] [--budget OCTETS]\n");
+                usage();
                 return 0;
             default:
                 return 2;
@@ -365,22 +494,83 @@ int main(int argc, char **argv) {
         logmsg("cdsm-agent: --socket PATH est obligatoire");
         return 2;
     }
+    int want_transport = (token_arg != NULL) || (cidr_arg != NULL) || have_port;
+    if (want_transport && (!token_arg || !cidr_arg || !have_port)) {
+        logmsg("cdsm-agent: --token, --cidr et --port doivent etre fournis ensemble");
+        return 2;
+    }
+    if (budget > UINT32_MAX - 4) {
+        logmsg("cdsm-agent: budget trop grand");
+        return 2;
+    }
 
-    cbash_vars_t *vars = cbash_vars_new(budget);
-    if (!vars) {
+    agent_state_t st;
+    memset(&st, 0, sizeof(st));
+    if (pthread_mutex_init(&st.lock, NULL) != 0) {
+        logmsg("cdsm-agent: pthread_mutex_init impossible");
+        return 1;
+    }
+    st.vars = cbash_vars_new(budget);
+    if (!st.vars) {
         logmsg("cdsm-agent: creation de la table impossible (budget %u)", budget);
+        pthread_mutex_destroy(&st.lock);
         return 1;
     }
     uint8_t origin[CBASH_ORIGIN_SIZE];
     if (random_origin(origin) != 0 ||
-        cbash_vars_set_origin(vars, origin) != CBASH_VARS_OK) {
+        cbash_vars_set_origin(st.vars, origin) != CBASH_VARS_OK) {
         logmsg("cdsm-agent: origine aleatoire indisponible");
-        cbash_vars_free(vars);
+        cbash_vars_free(st.vars);
+        pthread_mutex_destroy(&st.lock);
         return 1;
     }
 
+    if (want_transport) {
+        size_t shm_size = (size_t)budget + 4;
+        st.inst = cdsm_init(token_arg, cidr_arg, port_arg, shm_size);
+        if (!st.inst) {
+            logmsg("cdsm-agent: cdsm_init a echoue (token/cidr/port/shm_size)");
+            cbash_vars_free(st.vars);
+            pthread_mutex_destroy(&st.lock);
+            return 1;
+        }
+        if (cdsm_set_merge_fn(st.inst, agent_merge_cb, &st) != 0) {
+            logmsg("cdsm-agent: installation du hook de merge impossible");
+            cdsm_cleanup(st.inst);
+            cbash_vars_free(st.vars);
+            pthread_mutex_destroy(&st.lock);
+            return 1;
+        }
+        /* État éventuellement reçu pendant cdsm_init (avant installation du
+           hook) : le relire sous verrou et le fusionner dans la table. */
+        if (cdsm_shm_lock(st.inst) == 0) {
+            pthread_mutex_lock(&st.lock);
+            const unsigned char *seg = st.inst->shm_ptr;
+            size_t cap = st.inst->shm_size;
+            if (cap >= 4) {
+                uint32_t wlen = cbr_get_le32(seg);
+                if (wlen > 0 && (size_t)wlen <= cap - 4) {
+                    int mrc = cbash_vars_merge(st.vars, seg + 4, wlen);
+                    if (mrc != CBASH_VARS_OK)
+                        logmsg("cdsm-agent: contenu SHM initial ignore: %s",
+                               cbash_vars_strerror(mrc));
+                }
+            }
+            (void)sync_shm_locked(&st);
+            pthread_mutex_unlock(&st.lock);
+            cdsm_shm_unlock(st.inst);
+        } else {
+            logmsg("cdsm-agent: verrou SHM indisponible au demarrage");
+        }
+    }
+
     int lfd = open_listener(socket_path, group_name);
-    if (lfd < 0) { cbash_vars_free(vars); return 1; }
+    if (lfd < 0) {
+        if (st.inst) cdsm_cleanup(st.inst);
+        cbash_vars_free(st.vars);
+        pthread_mutex_destroy(&st.lock);
+        return 1;
+    }
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -389,8 +579,9 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
     (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 
-    logmsg("cdsm-agent: pret socket=%s group=%s budget=%u",
-           socket_path, group_name ? group_name : "(meme uid)", budget);
+    logmsg("cdsm-agent: pret socket=%s group=%s budget=%u transport=%s",
+           socket_path, group_name ? group_name : "(meme uid)", budget,
+           want_transport ? "actif" : "inactif");
 
     while (!stop_requested) {
         struct pollfd pfd = { .fd = lfd, .events = POLLIN, .revents = 0 };
@@ -413,12 +604,14 @@ int main(int argc, char **argv) {
             close(cfd);
             continue;
         }
-        handle_client(cfd, vars);
+        handle_client(cfd, &st);
     }
 
     close(lfd);
     unlink(socket_path);
-    cbash_vars_free(vars);
+    if (st.inst) cdsm_cleanup(st.inst);
+    cbash_vars_free(st.vars);
+    pthread_mutex_destroy(&st.lock);
     logmsg("cdsm-agent: arret");
     return 0;
 }

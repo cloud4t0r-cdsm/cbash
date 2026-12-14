@@ -416,7 +416,9 @@ static int table_clone(const cbash_vars_t *src, cbash_vars_t **out) {
     return CBASH_VARS_OK;
 }
 
-int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len) {
+int cbash_vars_merge_ex(cbash_vars_t *local, const unsigned char *buf, size_t len,
+                        int *changed) {
+    if (changed) *changed = 0;
     if (!local || !buf) return CBASH_VARS_ERR_INVAL;
     cbash_vars_t *remote = NULL;
     int rc = cbash_vars_deserialize(buf, len, local->budget, &remote);
@@ -425,7 +427,11 @@ int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len) 
     cbash_vars_t *tmp = NULL;
     rc = table_clone(local, &tmp);
     if (rc != CBASH_VARS_OK) { cbash_vars_free(remote); return rc; }
-    if (remote->max_seen > tmp->max_seen) tmp->max_seen = remote->max_seen;
+    int did_change = 0;
+    if (remote->max_seen > tmp->max_seen) {
+        tmp->max_seen = remote->max_seen;
+        did_change = 1;
+    }
 
     for (size_t i = 0; i < remote->count; i++) {
         const entry_t *re = &remote->entries[i];
@@ -436,6 +442,7 @@ int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len) 
             rc = entry_copy(&tmp->entries[tmp->count], re);
             if (rc != CBASH_VARS_OK) break;
             tmp->count++;
+            did_change = 1;
             continue;
         }
         entry_t *le = &tmp->entries[idx];
@@ -446,6 +453,7 @@ int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len) 
             if (rc != CBASH_VARS_OK) break;
             entry_clear(le);
             *le = ne;
+            did_change = 1;
         } else if (ord == 0 && !entry_same_content(re, le)) {
             rc = CBASH_VARS_ERR_CONFLICT;
             break;
@@ -468,7 +476,12 @@ int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len) 
     *tmp = old;
     cbash_vars_free(tmp);
     cbash_vars_free(remote);
+    if (changed) *changed = did_change;
     return CBASH_VARS_OK;
+}
+
+int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len) {
+    return cbash_vars_merge_ex(local, buf, len, NULL);
 }
 
 const char *cbash_vars_strerror(int err) {

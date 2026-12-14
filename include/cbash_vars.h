@@ -93,6 +93,11 @@ int cbash_vars_deserialize(const unsigned char *buf, size_t len,
    dans le budget échoue avec ERR_BUDGET (pas d'éviction en M0). */
 int cbash_vars_merge(cbash_vars_t *local, const unsigned char *buf, size_t len);
 
+/* Variante qui indique si la table locale a changé (entrée ajoutée/remplacée
+   ou max_seen avancé). *changed est mis à 0 en cas d'erreur. */
+int cbash_vars_merge_ex(cbash_vars_t *local, const unsigned char *buf, size_t len,
+                        int *changed);
+
 const char *cbash_vars_strerror(int err);
 
 #endif /* CBASH_VARS_H */

@@ -163,6 +163,15 @@ def main():
         ck(struct.unpack_from("<Q", body, 0)[0] == 5, "STATUS max_seen")
         ck(struct.unpack_from("<Q", body, 8)[0] == 3, "STATUS count")
 
+        # Valeur binaire avec NUL : le transport RPC est octet-exact.
+        binv = b"\x00\x01\x00\xff\xfe"
+        st, body = request(s, SET, pack_name("BIN") + struct.pack("<I", len(binv)) + binv)
+        ck(st == 0 and struct.unpack("<Q", body)[0] == 6, "SET BIN binaire (NUL)")
+        st, body = request(s, GET, pack_name("BIN"))
+        ck(st == 0 and body[0] == 0, "GET BIN binaire statut")
+        vlen = struct.unpack_from("<I", body, 12)[0]
+        ck(vlen == len(binv) and body[20:20 + vlen] == binv, "GET BIN binaire exact")
+
         st, _ = request(s, 99)
         ck(st < 0, "type inconnu refuse")
 

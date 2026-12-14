@@ -4,16 +4,20 @@ Projet F-1 : variables shell partagées entre bash de machines différentes,
 au-dessus de la bibliothèque de transport [`libcdsm`](../libcdsm) (dépôt
 `cdsm/libcdsm`).
 
-**Statut : M1 terminé (2026-12-14).** L'arbitrage de conception est rendu ;
-voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
+**Statut : M2 cœur terminé (2026-12-14).** L'arbitrage de conception est
+rendu ; voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 **M0 livré** : `libvars` (table TLV, budget, merge LWW), `cdsm-agent` (RPC
 Unix), builtin `shared_export`/`shared_sync`, test deux shells.
 **M1 livré** : hook de merge `cdsm_set_merge_fn` dans `libcdsm`, transport
 `cdsm-agent` ↔ `libcdsm` (layout SHM `[u32 len][wire libvars]`), convergence
-multi-nœuds LWW testée en loopback (12 assertions). Totaux : 367 table/merge,
-57 RPC, 8 builtin, 12 transport ; ASan/UBSan propres.
-Prochain jalon : **M2** (robustesse : redémarrage agent/`max_seen`, `SUBSCRIBE`/
-`NOTIFY`, GC des tombes).
+multi-nœuds LWW testée en loopback.
+**M2 cœur livré** : barrière de synchronisation au redémarrage
+(`CDSM_AGENT_SYNC_TIMEOUT_MS`, reprise de `max_seen`), redémarrage brutal
+SIGKILL testé, valeurs binaires RPC, builtins `shared_status`, `shared_get`,
+`shared_unset`, `shared_list`. Totaux : 367 table/merge, 64 RPC, 11 builtin,
+17 transport ; ASan/UBSan propres.
+Prochain jalon : **M3** (packaging/systemd socket activation multi-uid,
+`SUBSCRIBE`/`NOTIFY`, GC des tombes, CI cbash).
 
 ## Architecture retenue
 
@@ -45,7 +49,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 |---|---|---|
 | `libvars/` | Table TLV de variables : sérialisation, budget, merge LWW pur (indépendant de bash et du réseau) | M0 |
 | `agent/` | `cdsm-agent` : démon local, RPC socket Unix, transport `libcdsm` + hook merge | **M0/M1 faits** |
-| `builtin/` | `sharedvars.so` : `enable -f`, `shared_export` + `shared_sync` | **M0 fait** (reste `unset/list/status`, M3) |
+| `builtin/` | `sharedvars.so` : `enable -f`, `shared_export`, `shared_sync`, `shared_get`, `shared_unset`, `shared_status`, `shared_list` | **M0/M2 faits** |
 | `tests/` | Tests unitaires de fusion + scénarios bash | M0+ |
 | `packaging/` | Paquets et service `systemd --user` | M3 |
 | `bash/` | Clone de bash patché (`declare -c`) | M4 |

@@ -1,18 +1,22 @@
 # tests — oracles cbash
 
-- Transport M1 (`test_transport.py`, **12 assertions**, ~20 s) : deux agents
-  loopback (`127.99.0.1/.2`, segments SHM suffixés, port 9810), clés
-  concurrentes conservées, même clé → même gagnant LWW des deux côtés,
-  tombstone propagée, `shared_export` sur A → `shared_sync` sur B.
+- Transport M1/M2 (`test_transport.py`, **17 assertions**, ~30 s) : deux
+  agents loopback (`127.99.0.1/.2`, segments SHM suffixés, port aléatoire),
+  clés concurrentes conservées, même clé → même gagnant LWW des deux côtés,
+  tombstone propagée, **redémarrage brutal SIGKILL de B** avec reprise de
+  `max_seen`/état A, `shared_export` sur A → `shared_sync` sur B.
 
 - Tests unitaires `libvars` (`test_vars`, **367 assertions**) : sérialisation,
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
   clés concurrentes, même clé, tombstones, résurrection), budget mismatch et
   trames malformées. `make check-asan` ajoute ASan/UBSan/LeakSanitizer.
-- Builtin (`test_builtin.sh`, **8 assertions**) : `enable -f`, `shared_export`
+- Builtin (`test_builtin.sh`, **11 assertions**) : `enable -f`, `shared_export`
   local + export env, `shared_sync` depuis un autre shell, multi-variables,
-  nom invalide, `CBASH_SOCKET` absent, agent absent, arrêt propre.
-- Tests RPC agent (`test_agent.py`, **57 assertions**) : `PING`, `SET`, `DEL`,
+  `shared_get`, `shared_status`, `shared_list`, `shared_unset` (sans
+  résurrection), nom invalide, `CBASH_SOCKET` absent, agent absent, arrêt
+  propre.
+- Tests RPC agent (`test_agent.py`, **64 assertions**, dont valeur binaire
+  avec NUL) : `PING`, `SET`, `DEL`,
   `GET` (tombe comprise), `LIST` (wire libvars), `STATUS`, noms/valeurs
   invalides, trames malformées, budget serré, refus d'un second agent sur le
   même socket, arrêt propre SIGTERM. Auth : même uid ou groupe autorisé

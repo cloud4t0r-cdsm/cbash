@@ -43,7 +43,7 @@ fi
 
 run_shell() {
     CBASH_SOCKET="$SOCK" bash --noprofile --norc -c \
-        "enable -f '$BUILTIN' shared_export; enable -f '$BUILTIN' shared_sync; $1"
+        "for b in shared_export shared_sync shared_get shared_unset shared_status shared_list; do enable -f '$BUILTIN' \"\$b\"; done; $1"
 }
 
 out=$(run_shell 'shared_export FOO=bar; printf "%s" "$FOO"') || true
@@ -58,6 +58,22 @@ ck "$( [ "$out" = "bar" ] && echo 0 || echo 1 )" "shared_sync recupere la valeur
 run_shell 'shared_export FOO=baz; shared_export BAR=qux' >/dev/null || true
 out=$(run_shell 'shared_sync; printf "%s:%s" "$FOO" "$BAR"') || true
 ck "$( [ "$out" = "baz:qux" ] && echo 0 || echo 1 )" "shared_sync multi-variables"
+
+out=$(run_shell 'shared_get FOO') || true
+ck "$( [ "$out" = "baz" ] && echo 0 || echo 1 )" "shared_get"
+
+out=$(run_shell 'shared_status') || true
+printf '%s' "$out" | grep -q '^max_seen=[0-9]* count=[0-9]* budget=[0-9]*$' || ck 1 "shared_status"
+
+out=$(run_shell 'shared_list') || true
+printf '%s\n' "$out" | grep -qx 'FOO=baz' || ck 1 "shared_list FOO"
+printf '%s\n' "$out" | grep -qx 'BAR=qux' || ck 1 "shared_list BAR"
+
+run_shell 'shared_unset FOO' >/dev/null || true
+out=$(run_shell 'shared_get FOO' 2>/dev/null || true)
+ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "shared_unset puis shared_get echoue"
+out=$(run_shell 'shared_sync; printf "%s" "${FOO-unset}"') || true
+ck "$( [ "$out" = "unset" ] && echo 0 || echo 1 )" "shared_sync ne ressuscite pas FOO"
 
 if run_shell 'shared_export 1BAD=x' >/dev/null 2>"$TMP/err"; then
     ck 1 "nom invalide doit echouer"

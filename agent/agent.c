@@ -2,6 +2,7 @@
 #include "cbash_vars.h"
 #include "cbash_rpc.h"
 #include "libcdsm.h"
+#include "cdsm_common.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define AGENT_IO_TIMEOUT_S 2
@@ -36,6 +38,21 @@ typedef struct {
 static void on_signal(int sig) {
     (void)sig;
     stop_requested = 1;
+}
+
+static uint64_t mono_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000);
+}
+
+static unsigned env_uint(const char *name, unsigned def, unsigned max) {
+    const char *v = getenv(name);
+    if (!v || !*v) return def;
+    char *end = NULL;
+    unsigned long n = strtoul(v, &end, 10);
+    if (!end || *end != '\0' || n > max) return def;
+    return (unsigned)n;
 }
 
 static void logmsg(const char *fmt, ...) {
@@ -561,6 +578,32 @@ int main(int argc, char **argv) {
             cdsm_shm_unlock(st.inst);
         } else {
             logmsg("cdsm-agent: verrou SHM indisponible au demarrage");
+        }
+
+        /* M2 : barrière de synchronisation initiale. Après un redémarrage,
+           la table repart vide (max_seen=0) ; une écriture RPC immédiate
+           recevrait des versions 1 et perdrait au merge face aux versions
+           déjà présentes dans le cluster. On attend le premier snapshot si
+           des pairs existent, avec un timeout borné (un cluster vide ou un
+           pair injoignable ne doit pas bloquer le démarrage). */
+        unsigned sync_ms = env_uint("CDSM_AGENT_SYNC_TIMEOUT_MS", 5000u, 60000u);
+        uint64_t deadline = mono_ms() + sync_ms;
+        for (;;) {
+            int initialized;
+            pthread_mutex_lock(&st.inst->lock);
+            initialized = st.inst->shm_initialized;
+            pthread_mutex_unlock(&st.inst->lock);
+            CDSM_GLOBALS_RDLOCK();
+            int peers = cdsm_peer_count;
+            CDSM_GLOBALS_RDUNLOCK();
+            if (initialized || peers <= 1) break;
+            if (mono_ms() >= deadline) {
+                logmsg("cdsm-agent: aucun snapshot initial apres %u ms (pairs=%d) — "
+                       "les ecritures locales immediates peuvent perdre au merge",
+                       sync_ms, peers);
+                break;
+            }
+            usleep(100000);
         }
     }
 

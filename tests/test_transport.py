@@ -84,7 +84,8 @@ def main():
 
     token = secrets.token_hex(16)
     cidr = "127.99.0.0/30"
-    port = "9810"
+    # Port propre a ce run (evite les collisions entre tests paralleles).
+    port = str(10000 + secrets.randbelow(20000))
     procs = []
     with tempfile.TemporaryDirectory(prefix="cbash-m1-") as td:
         sock_a = os.path.join(td, "a.sock")
@@ -96,6 +97,7 @@ def main():
                 "CDSM_LAB_LOCAL_IP": ip,
                 "CDSM_LAB_SHM_TAG": tag,
                 "CDSM_INIT_TIMEOUT_MS": "1500",
+                "CDSM_AGENT_SYNC_TIMEOUT_MS": "4000",
             })
             log = open(os.path.join(td, logname), "wb")
             p = subprocess.Popen(
@@ -103,11 +105,23 @@ def main():
                  "--port", port, "--budget", "4096"],
                 env=env, cwd=td, stdout=log, stderr=log)
             procs.append((p, log))
-            return p
+            return p, log
 
-        start("127.99.0.1", f"m1a{os.getpid()}", sock_a, "a.log")
+        def stop_proc(p, log, hard=False):
+            if p.poll() is None:
+                if hard:
+                    p.kill()
+                else:
+                    p.terminate()
+            try:
+                p.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                p.kill(); p.wait()
+            log.close()
+
+        p_a, log_a = start("127.99.0.1", f"m1a{os.getpid()}", sock_a, "a.log")
         ck(wait_socket(sock_a, 10.0), "agent A pret")
-        start("127.99.0.2", f"m1b{os.getpid()}", sock_b, "b.log")
+        p_b, log_b = start("127.99.0.2", f"m1b{os.getpid()}", sock_b, "b.log")
         ck(wait_socket(sock_b, 10.0), "agent B pret")
 
         # Laisser aux deux agents le temps d'un scan (10 s) pour se découvrir.
@@ -146,6 +160,25 @@ def main():
                                (a["AKEY"][0] & 1) and (b["AKEY"][0] & 1),
                   "propagation tombstone AKEY")
 
+        # M2 : redémarrage brutal (SIGKILL) de B alors que A garde l'état.
+        # La barrière de synchronisation doit charger max_seen avant la
+        # première écriture et le socket/segment périmés doivent être repris.
+        stop_proc(p_b, log_b, hard=True)
+        p_b, log_b = start("127.99.0.2", f"m1b{os.getpid()}", sock_b, "b2.log")
+        ck(wait_socket(sock_b, 15.0), "agent B redemarre")
+        ck(rpc_set(sock_b, "RKEY", b"apres-restart") == 0, "SET RKEY juste apres redemarrage B")
+        wait_both(sock_a, sock_b,
+                  lambda a, b: "RKEY" in a and "RKEY" in b and
+                               a["RKEY"][2] == b"apres-restart" and
+                               "BKEY" in b and "AKEY" in b and (b["AKEY"][0] & 1),
+                  "RKEY apres redemarrage conserve + etat A recharge")
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        if ea and eb:
+            ck(ea.get("RKEY", (0, 0, None))[2] == b"apres-restart", "A voit RKEY")
+            ck("BKEY" in eb and eb["BKEY"][2] == b"deux", "B a recharge BKEY")
+            ck("AKEY" in eb and (eb["AKEY"][0] & 1), "B a recharge la tombe AKEY")
+
         # Aller-retour builtin : export sur A, sync sur B.
         rc, out, err = run_builtin(builtin, sock_a, "shared_export ZED=omega; printf '%s' \"$ZED\"")
         ck(rc == 0 and out == "omega", "builtin shared_export sur A")
@@ -162,13 +195,8 @@ def main():
         ck(seen, f"builtin shared_sync sur B (dernier='{last_out}')")
 
         for p, log in procs:
-            if p.poll() is None:
-                p.terminate()
-            try:
-                p.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                p.kill(); p.wait()
-            log.close()
+            if not log.closed:
+                stop_proc(p, log)
         procs.clear()
 
         if fails:

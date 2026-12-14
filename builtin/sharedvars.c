@@ -85,6 +85,143 @@ int shared_export_builtin(WORD_LIST *list) {
     return rc;
 }
 
+int shared_get_builtin(WORD_LIST *list) {
+    if (!list || list->next || !list->word->word) {
+        builtin_error("usage: shared_get NAME");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+    int deleted = 0;
+    uint64_t version = 0;
+    unsigned char *value = NULL;
+    size_t vlen = 0;
+    int st = cbash_rpc_get(fd, list->word->word, &deleted, &version, &value, &vlen);
+    cbash_rpc_close(fd);
+    if (st != 0) {
+        builtin_error("shared_get %s: %s", list->word->word, cbash_vars_strerror(st));
+        return EXECUTION_FAILURE;
+    }
+    if (deleted) {
+        builtin_error("shared_get %s: variable supprimee (version %llu)",
+                      list->word->word, (unsigned long long)version);
+        free(value);
+        return EXECUTION_FAILURE;
+    }
+    if (vlen) fwrite(value, 1, vlen, stdout);
+    fputc('\n', stdout);
+    free(value);
+    return EXECUTION_SUCCESS;
+}
+
+int shared_unset_builtin(WORD_LIST *list) {
+    if (!list || list->next || !list->word->word) {
+        builtin_error("usage: shared_unset NAME");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+    uint64_t version = 0;
+    int st = cbash_rpc_del(fd, list->word->word, &version);
+    cbash_rpc_close(fd);
+    if (st != 0) {
+        builtin_error("shared_unset %s: %s", list->word->word, cbash_vars_strerror(st));
+        return EXECUTION_FAILURE;
+    }
+    (void)unbind_variable(list->word->word);
+    maybe_make_export_env();
+    return EXECUTION_SUCCESS;
+}
+
+int shared_status_builtin(WORD_LIST *list) {
+    if (list) {
+        builtin_error("usage: shared_status");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+    uint64_t max_seen = 0, count = 0;
+    uint32_t budget = 0;
+    int st = cbash_rpc_status(fd, &max_seen, &count, &budget);
+    cbash_rpc_close(fd);
+    if (st != 0) {
+        builtin_error("shared_status: %s", cbash_vars_strerror(st));
+        return EXECUTION_FAILURE;
+    }
+    printf("max_seen=%llu count=%llu budget=%u\n",
+           (unsigned long long)max_seen, (unsigned long long)count, budget);
+    return EXECUTION_SUCCESS;
+}
+
+int shared_list_builtin(WORD_LIST *list) {
+    if (list) {
+        builtin_error("usage: shared_list");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+    uint32_t budget = 0;
+    int st = cbash_rpc_status(fd, NULL, NULL, &budget);
+    unsigned char *wire = NULL;
+    size_t wlen = 0;
+    if (st == 0) st = cbash_rpc_list(fd, &wire, &wlen);
+    cbash_rpc_close(fd);
+    if (st != 0) {
+        builtin_error("shared_list: %s", cbash_vars_strerror(st));
+        free(wire);
+        return EXECUTION_FAILURE;
+    }
+    cbash_vars_t *remote = NULL;
+    st = cbash_vars_deserialize(wire, wlen, budget, &remote);
+    free(wire);
+    if (st != 0) {
+        builtin_error("shared_list: table invalide: %s", cbash_vars_strerror(st));
+        return EXECUTION_FAILURE;
+    }
+    for (size_t i = 0; i < cbash_vars_count(remote); i++) {
+        cbash_vars_entry_view_t e;
+        if (cbash_vars_at(remote, i, &e) != 0 || e.deleted) continue;
+        fputs(e.name, stdout);
+        fputc('=', stdout);
+        if (e.value_len) fwrite(e.value, 1, e.value_len, stdout);
+        fputc('\n', stdout);
+    }
+    cbash_vars_free(remote);
+    return EXECUTION_SUCCESS;
+}
+
 int shared_sync_builtin(WORD_LIST *list) {
     if (list) {
         builtin_error("usage: shared_sync");
@@ -170,4 +307,40 @@ struct builtin shared_sync_struct = {
     shared_sync_doc,
     "shared_sync",
     NULL
+};
+
+static char *shared_get_doc[] = {
+    "Affiche la valeur partagee NAME sur la sortie standard.",
+    NULL
+};
+struct builtin shared_get_struct = {
+    "shared_get", shared_get_builtin, BUILTIN_ENABLED,
+    shared_get_doc, "shared_get NAME", NULL
+};
+
+static char *shared_unset_doc[] = {
+    "Supprime NAME du cluster et localement (tombe LWW).",
+    NULL
+};
+struct builtin shared_unset_struct = {
+    "shared_unset", shared_unset_builtin, BUILTIN_ENABLED,
+    shared_unset_doc, "shared_unset NAME", NULL
+};
+
+static char *shared_status_doc[] = {
+    "Affiche max_seen, le nombre d'entrees et le budget de l'agent.",
+    NULL
+};
+struct builtin shared_status_struct = {
+    "shared_status", shared_status_builtin, BUILTIN_ENABLED,
+    shared_status_doc, "shared_status", NULL
+};
+
+static char *shared_list_doc[] = {
+    "Affiche les variables partagees non supprimees (NAME=VALUE).",
+    NULL
+};
+struct builtin shared_list_struct = {
+    "shared_list", shared_list_builtin, BUILTIN_ENABLED,
+    shared_list_doc, "shared_list", NULL
 };

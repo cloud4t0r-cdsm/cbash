@@ -18,15 +18,19 @@ bash B ─┼─ socket Unix ─► cdsm-agent ─► libcdsm ─► LAN
 bash C ─┘  (1 par machine/cluster)
 ```
 
-- **Agent par machine** (`cdsm-agent`) : détient le segment et les threads
-  réseau, expose une table de variables en mémoire via socket Unix
-  (`$XDG_RUNTIME_DIR`, 0600, `SO_PEERCRED`).
+- **Agent système partagé par machine** (`cdsm-agent`) : détient le segment
+  et les threads réseau, expose une table de variables en mémoire via socket
+  Unix (`/run/cbash/<cluster>.sock`, 0660 `root:cdsm`, `SO_PEERCRED` +
+  `SO_PEERGROUPS`). Plusieurs uid sur la même machine partagent le cluster via
+  le groupe autorisé (`cdsm`).
 - **Merge LWW par clé** `(version Lamport, origine)` avec hook de merge dans
   `libcdsm` ; le `memcpy` reste le comportement par défaut de la lib.
 - **Sérialisation complète** de la table dans le segment, budget 1 Mio par
   défaut, identique sur le cluster.
 - **Builtin chargeable** (`enable -f`) d'abord, clone patché de bash ensuite.
-- **Auto-spawn** de l'agent par le builtin s'il est absent.
+- **Démarrage par systemd socket activation** : le premier client réveille
+  l'agent système. En développement, un agent explicite avec `--socket` est
+  possible ; le builtin ne lance jamais un agent sous un autre uid.
 
 Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 

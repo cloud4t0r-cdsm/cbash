@@ -4,9 +4,11 @@ Projet F-1 : variables shell partagées entre bash de machines différentes,
 au-dessus de la bibliothèque de transport [`libcdsm`](../libcdsm) (dépôt
 `cdsm/libcdsm`).
 
-**Statut : squelette initial (2026-12-14), aucune ligne de code.** L'arbitrage
-de conception est rendu ; voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
-Prochain jalon : **M0 — prototype mono-machine**.
+**Statut : M0 en cours (2026-12-14).** L'arbitrage de conception est rendu ;
+voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
+**`libvars` est implémenté et testé** (table TLV, budget, merge LWW,
+367 assertions, ASan/UBSan propres). Restent pour M0 : agent + RPC Unix,
+builtin minimal et scénario deux shells.
 
 ## Architecture retenue
 
@@ -39,6 +41,18 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 | `packaging/` | Paquets et service `systemd --user` | M3 |
 | `bash/` | Clone de bash patché (`declare -c`) | M4 |
 | `docs/` | Conception, dont `DESIGN_F1.md` | — |
+
+## Compilation et tests (libvars)
+
+```sh
+make check        # test_vars, 367 assertions attendues
+make check-asan   # ASan + UBSan + LeakSanitizer
+```
+
+`include/cbash_vars.h` documente l'API. Format filaire v1 : en-tête 24 o
+(`CBV1`, format, budget, max_seen, count) + entrées triées par nom
+(`name_len`, flags, value_len, version, origin[16], name, value), entiers
+little-endian. Une tombe a `flags=1` et `value_len=0`.
 
 ## Dépendances
 

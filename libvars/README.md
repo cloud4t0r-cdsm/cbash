@@ -1,14 +1,22 @@
 # libvars — table TLV et fusion LWW
 
-Bibliothèque C indépendante de bash et du réseau (jalon M0).
-
-À implémenter :
+Bibliothèque C indépendante de bash et du réseau (jalon M0). **Implémentée.**
 
 - entrées `(name, value, flags, version, origin)` avec tombstones ;
-- sérialisation/désérialisation du payload dans un budget fixe (1 Mio par
-  défaut), refus propre `ENOSPC` et limites nom ≤ 127 o / valeur ≤ 64 Kio ;
-- merge LWW par clé `(version, origine)` : commutatif, associatif, idempotent ;
-- API de lecture/écriture locale pour l'agent (`set`, `del`, `get`, `list`).
+- sérialisation/désérialisation little-endian, budget fixe, tri par nom pour
+  un fil déterministe, refus `CBASH_VARS_ERR_BUDGET` sans mutation ;
+- limite nom ≤ 127 o / valeur ≤ 64 Kio (constantes de `cbash_vars.h`) ;
+- merge LWW par clé `(version, origine)`, atomique : en cas de format/budget/
+  conflit, la table locale n'est pas modifiée ;
+- API `new/free/set/del/get/at/count/serialize/deserialize/merge`, origine
+  locale configurable.
 
-Tests attendus : ordre d'application aléatoire ⇒ même table ; conflits même
-clé déterministes ; saturation du budget.
+Limites M0 assumées :
+
+- une union de tables qui dépasse le budget est refusée en bloc (pas
+  d'éviction déterministe) ;
+- deux entrées de même `(version, origine)` mais de contenus différents sont
+  rejetées comme conflit de format ;
+- pas encore de GC des tombes (M2).
+
+Tests : `make check` (367 assertions) et `make check-asan`.

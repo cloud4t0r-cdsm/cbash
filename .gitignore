@@ -18,6 +18,9 @@ Makefile.in
 aclocal.m4
 stamp-h1
 
+# Journaux libcdsm generes par les tests/executions locales
+libcdsmlog_*
+
 # Python
 __pycache__/
 *.pyc

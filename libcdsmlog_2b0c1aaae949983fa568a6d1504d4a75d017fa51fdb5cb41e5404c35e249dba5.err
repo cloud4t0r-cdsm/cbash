@@ -1,2 +1,0 @@
-[WARN][626009][14/12/2026 19:23:19] [libcdsm.c][cdsm_init] Token faible (court ou peu de classes de caracteres) : l'etirement Argon2id ralentit le brute-force mais ne le rend pas impossible — generer un token aleatoire (ex. `openssl rand -hex 32`) fortement recommande.
-

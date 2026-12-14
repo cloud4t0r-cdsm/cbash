@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""test_agent.py — test de bout en bout du RPC cdsm-agent (M0)."""
+
+import os
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+MAGIC = 0x31425243
+VERSION = 1
+PING, SET, DEL, GET, LIST, STATUS = 1, 2, 3, 4, 5, 6
+HDR = struct.Struct("<IHHI")
+
+fails = 0
+checks = 0
+
+
+def ck(cond, label):
+    global fails, checks
+    checks += 1
+    if not cond:
+        print(f"FAIL: {label}")
+        fails += 1
+
+
+def request(sock, typ, payload=b""):
+    sock.sendall(HDR.pack(MAGIC, VERSION, typ, len(payload)) + payload)
+    hdr = recv_exact(sock, 12)
+    magic, version, rtype, length = HDR.unpack(hdr)
+    ck(magic == MAGIC and version == VERSION and rtype == typ, "en-tete de reponse")
+    body = recv_exact(sock, length)
+    ck(length >= 4, "reponse contient un statut")
+    status = struct.unpack("<i", body[:4])[0]
+    return status, body[4:]
+
+
+def recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        b = sock.recv(n - len(buf))
+        if not b:
+            raise RuntimeError("connexion fermee")
+        buf += b
+    return buf
+
+
+def pack_name(name):
+    raw = name.encode()
+    return struct.pack("<H", len(raw)) + raw
+
+
+def wait_socket(path, deadline=5.0):
+    end = time.time() + deadline
+    while time.time() < end:
+        if os.path.exists(path):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.connect(path)
+                s.close()
+                return True
+            except OSError:
+                s.close()
+        time.sleep(0.05)
+    return False
+
+
+def start_agent(binary, sock_path, extra=()):
+    return subprocess.Popen([binary, "--socket", sock_path, *extra],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def stop_agent(proc):
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGTERM)
+    try:
+        return proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return proc.wait(timeout=5)
+
+
+def parse_wire(wire):
+    magic, fmt, flags, budget, max_seen, count = struct.unpack_from("<4sHH IQ I", wire, 0)
+    assert magic == b"CBV1" and fmt == 1 and flags == 0
+    off = 24
+    entries = {}
+    for _ in range(count):
+        nlen, eflags, _res, vlen, version = struct.unpack_from("<BBHIQ", wire, off)
+        off += 16
+        origin = wire[off:off + 16]
+        off += 16
+        name = wire[off:off + nlen].decode()
+        off += nlen
+        value = wire[off:off + vlen]
+        off += vlen
+        entries[name] = (eflags, version, value, origin)
+    assert off == len(wire)
+    return budget, max_seen, entries
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: test_agent.py CHEMIN_AGENT")
+        return 2
+    binary = os.path.abspath(sys.argv[1])
+    with tempfile.TemporaryDirectory(prefix="cbash-agent-") as td:
+        sock_path = os.path.join(td, "agent.sock")
+        proc = start_agent(binary, sock_path)
+        if not wait_socket(sock_path):
+            print("FAIL: socket agent non disponible")
+            print(proc.stderr.read().decode(errors="replace"))
+            stop_agent(proc)
+            return 1
+
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(sock_path)
+
+        st, _ = request(s, PING)
+        ck(st == 0, "PING")
+
+        st, body = request(s, SET, pack_name("FOO") + struct.pack("<I", 3) + b"bar")
+        ck(st == 0 and len(body) == 8 and struct.unpack("<Q", body)[0] == 1,
+           "SET FOO v1")
+
+        st, body = request(s, GET, pack_name("FOO"))
+        ck(st == 0 and body[0] == 0 and struct.unpack_from("<Q", body, 4)[0] == 1,
+           "GET FOO version")
+        vlen = struct.unpack_from("<I", body, 12)[0]
+        ck(vlen == 3 and body[20:23] == b"bar", "GET FOO valeur")
+
+        st, body = request(s, SET, pack_name("FOO") + struct.pack("<I", 3) + b"baz")
+        ck(st == 0 and struct.unpack("<Q", body)[0] == 2, "SET FOO v2")
+
+        st, body = request(s, DEL, pack_name("FOO"))
+        ck(st == 0 and struct.unpack("<Q", body)[0] == 3, "DEL FOO v3")
+        st, body = request(s, GET, pack_name("FOO"))
+        ck(st == 0 and body[0] == 1, "GET FOO tombe")
+
+        st, _ = request(s, SET, pack_name("1bad") + struct.pack("<I", 1) + b"x")
+        ck(st < 0, "SET nom invalide refuse")
+
+        big = b"x" * (64 * 1024 + 1)
+        st, _ = request(s, SET, pack_name("BIG") + struct.pack("<I", len(big)) + big)
+        ck(st < 0, "SET valeur trop grande refusee")
+
+        st, body = request(s, SET, pack_name("A") + struct.pack("<I", 1) + b"a")
+        ck(st == 0, "SET A")
+        st, body = request(s, SET, pack_name("B") + struct.pack("<I", 1) + b"b")
+        ck(st == 0, "SET B")
+        st, body = request(s, LIST)
+        ck(st == 0, "LIST statut")
+        budget, max_seen, entries = parse_wire(body)
+        ck(budget == 1024 * 1024 and max_seen == 5, "LIST budget/max_seen")
+        ck("A" in entries and "B" in entries and "FOO" in entries, "LIST contenu")
+        ck(entries["FOO"][0] & 1 == 1, "LIST tombe FOO")
+
+        st, body = request(s, STATUS)
+        ck(st == 0 and len(body) == 20, "STATUS")
+        ck(struct.unpack_from("<Q", body, 0)[0] == 5, "STATUS max_seen")
+        ck(struct.unpack_from("<Q", body, 8)[0] == 3, "STATUS count")
+
+        st, _ = request(s, 99)
+        ck(st < 0, "type inconnu refuse")
+
+        # Trame magique invalide : une reponse d'erreur puis fermeture.
+        s.sendall(HDR.pack(0, VERSION, PING, 0))
+        hdr = recv_exact(s, 12)
+        _m, _v, _t, length = HDR.unpack(hdr)
+        body = recv_exact(s, length)
+        ck(struct.unpack("<i", body[:4])[0] < 0, "magic invalide refuse")
+        s.close()
+
+        # Un second agent sur le meme socket doit refuser de demarrer.
+        proc2 = start_agent(binary, sock_path)
+        try:
+            rc2 = proc2.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc2.kill(); rc2 = proc2.wait()
+        ck(rc2 != 0, "second agent refuse sur socket actif")
+
+        rc = stop_agent(proc)
+        ck(rc == 0, "arret propre SIGTERM")
+        ck(not os.path.exists(sock_path), "socket retire a l'arret")
+
+        # Budget serre : la premiere ecriture passe, la seconde est refusee.
+        sock2 = os.path.join(td, "small.sock")
+        proc3 = start_agent(binary, sock2, ("--budget", "60"))
+        ck(wait_socket(sock2), "agent budget 60 demarre")
+        s2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s2.connect(sock2)
+        st, _ = request(s2, SET, pack_name("A") + struct.pack("<I", 3) + b"abc")
+        ck(st == 0, "budget 60: A passe")
+        st, _ = request(s2, SET, pack_name("B") + struct.pack("<I", 1) + b"x")
+        ck(st < 0, "budget 60: B refuse")
+        s2.close()
+        ck(stop_agent(proc3) == 0, "arret agent budget 60")
+
+    if fails:
+        print(f"test_agent : {fails} FAIL / {checks} assertions")
+        return 1
+    print(f"test_agent : PASS ({checks} assertions)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,8 @@
 # cdsm-agent — démon local
 
-Un agent par couple (machine, cluster) (jalon M0/M2).
+Un agent système par couple (machine, cluster) (jalon M0/M2).
+**M0 : RPC Unix et table libvars en mémoire implémentés et testés**
+(`make check-agent`, 57 assertions). Le branchement `libcdsm` arrive en M1.
 
 Responsabilités :
 
@@ -19,3 +21,7 @@ l'agent système. Un shell utilisateur ne peut pas lancer un agent sous un
 autre uid ; en développement, un agent explicite avec `--socket` reste
 possible. Le token/CIDR/port viennent d'une config protégée (root:cdsm),
 jamais des variables d'environnement du shell.
+
+Limites M0 assumées : un seul client traité à la fois (connexion courte ou
+client unique), pas encore de `SUBSCRIBE`/`NOTIFY`, pas encore de socket
+activation systemd (agent explicite `--socket`, packaging M3).

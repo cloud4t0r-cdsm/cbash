@@ -6,9 +6,10 @@ au-dessus de la bibliothèque de transport [`libcdsm`](../libcdsm) (dépôt
 
 **Statut : M0 en cours (2026-12-14).** L'arbitrage de conception est rendu ;
 voir [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
-**`libvars` est implémenté et testé** (table TLV, budget, merge LWW,
-367 assertions, ASan/UBSan propres). Restent pour M0 : agent + RPC Unix,
-builtin minimal et scénario deux shells.
+**`libvars` et `cdsm-agent` (RPC Unix) sont implémentés et testés** :
+367 assertions pour la table/merge, 57 assertions pour le RPC en conditions
+réelles, ASan/UBSan propres. Restent pour M0 : builtin minimal
+(`shared_export`/`shared_sync`) et scénario deux shells.
 
 ## Architecture retenue
 
@@ -39,7 +40,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 | Dossier | Rôle | Jalon |
 |---|---|---|
 | `libvars/` | Table TLV de variables : sérialisation, budget, merge LWW pur (indépendant de bash et du réseau) | M0 |
-| `agent/` | `cdsm-agent` : démon local, RPC socket Unix, branchement `libcdsm` | M0 |
+| `agent/` | `cdsm-agent` : démon local, RPC socket Unix, branchement `libcdsm` | **M0 fait** (RPC seul) |
 | `builtin/` | `sharedvars.so` : `enable -f`, `shared_export`, `shared_unset`, `shared_get`, `shared_list`, `shared_sync`, `shared_status` | M0/M3 |
 | `tests/` | Tests unitaires de fusion + scénarios bash | M0+ |
 | `packaging/` | Paquets et service `systemd --user` | M3 |
@@ -51,6 +52,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md) §11.
 ```sh
 make check        # test_vars, 367 assertions attendues
 make check-asan   # ASan + UBSan + LeakSanitizer
+make check-agent  # RPC agent, 57 assertions attendues
 ```
 
 `include/cbash_vars.h` documente l'API. Format filaire v1 : en-tête 24 o

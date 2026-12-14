@@ -4,8 +4,11 @@
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
   clés concurrentes, même clé, tombstones, résurrection), budget mismatch et
   trames malformées. `make check-asan` ajoute ASan/UBSan/LeakSanitizer.
-- Tests RPC agent : socket 0660 dans `/run/cbash`, accès autorisé par groupe
-  (`SO_PEERGROUPS`), refus d'un uid hors groupe, `GET`/`SET`/`DEL`.
+- Tests RPC agent (`test_agent.py`, **57 assertions**) : `PING`, `SET`, `DEL`,
+  `GET` (tombe comprise), `LIST` (wire libvars), `STATUS`, noms/valeurs
+  invalides, trames malformées, budget serré, refus d'un second agent sur le
+  même socket, arrêt propre SIGTERM. Auth : même uid ou groupe autorisé
+  (`SO_PEERCRED` + `SO_PEERGROUPS`) ; le test local couvre le cas même uid.
 - Scénarios bash (M0) : deux shells, même agent, `shared_export` puis
   `shared_sync` ; M1 : convergence multi-nœuds loopback/netns.
 - Test d'installation : `enable -f sharedvars.so shared_export` sous la version

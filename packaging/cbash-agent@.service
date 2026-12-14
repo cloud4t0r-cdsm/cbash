@@ -1,0 +1,21 @@
+[Unit]
+Description=cbash agent for cluster %i
+Documentation=https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash
+Requires=cbash-agent@%i.socket
+After=cbash-agent@%i.socket
+
+[Service]
+Type=simple
+User=cdsm-agent
+Group=cdsm
+EnvironmentFile=/etc/cbash/%i.env
+ExecStart=/usr/bin/cdsm-agent --socket /run/cbash/%i.sock --group cdsm
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=true
+# Le segment POSIX /dev/shm et les sockets TCP des threads libcdsm restent
+# accessibles ; ne pas activer PrivateIPC/PrivateDevices sans test dedie.
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

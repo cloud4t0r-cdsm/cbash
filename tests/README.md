@@ -10,6 +10,10 @@
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
   clés concurrentes, même clé, tombstones, résurrection), budget mismatch et
   trames malformées. `make check-asan` ajoute ASan/UBSan/LeakSanitizer.
+- Socket activation (`test_socket_activation.sh`) : `systemd-socket-activate`
+  fournit `LISTEN_FDS`, l'agent sert le RPC via le fd hérité.
+- Auth par groupe : vérifiée manuellement avec `setpriv` (client uid 0,
+  gid du groupe autorisé → accepté ; gid hors groupe → refusé).
 - Builtin (`test_builtin.sh`, **11 assertions**) : `enable -f`, `shared_export`
   local + export env, `shared_sync` depuis un autre shell, multi-variables,
   `shared_get`, `shared_status`, `shared_list`, `shared_unset` (sans

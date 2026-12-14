@@ -1,0 +1,14 @@
+[Unit]
+Description=cbash agent socket for cluster %i
+Documentation=https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash
+
+[Socket]
+ListenStream=/run/cbash/%i.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=cdsm
+DirectoryMode=0750
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

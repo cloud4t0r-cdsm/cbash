@@ -16,8 +16,12 @@ multi-nœuds LWW testée en loopback.
 SIGKILL testé, valeurs binaires RPC, builtins `shared_status`, `shared_get`,
 `shared_unset`, `shared_list`. Totaux : 367 table/merge, 64 RPC, 11 builtin,
 17 transport ; ASan/UBSan propres.
-Prochain jalon : **M3** (packaging/systemd socket activation multi-uid,
-`SUBSCRIBE`/`NOTIFY`, GC des tombes, CI cbash).
+**M3 partiel livré** : socket activation systemd (`LISTEN_FDS`/`LISTEN_PID`),
+options par variables d'environnement protégées (`CBASH_TOKEN`/`CBASH_CIDR`/
+`CBASH_PORT`/`CBASH_BUDGET`/`CBASH_GROUP`), unités `packaging/cbash-agent@.socket`
+et `.service`, auth par groupe vérifiée avec un client d'un autre uid.
+Restent : test systemd réel multi-uid, `SUBSCRIBE`/`NOTIFY`, GC des tombes,
+CI cbash.
 
 ## Architecture retenue
 
@@ -62,7 +66,8 @@ make check            # test_vars, 367 assertions attendues
 make check-asan       # ASan + UBSan + LeakSanitizer
 make check-agent      # RPC agent, 57 assertions attendues
 make check-builtin    # builtin + deux shells, 8 assertions attendues
-make check-transport  # deux agents loopback libcdsm, 12 assertions (~20 s)
+make check-transport  # deux agents loopback libcdsm, 17 assertions (~30 s)
+make check-socket     # socket activation via systemd-socket-activate
 ```
 
 Le transport lie `../libcdsm/build/src/.libs/libcdsm` par défaut

@@ -55,6 +55,26 @@ static unsigned env_uint(const char *name, unsigned def, unsigned max) {
     return (unsigned)n;
 }
 
+/* Socket fournie par systemd (socket activation) : LISTEN_PID == nous et
+   LISTEN_FDS >= 1, premier fd = 3. Retourne -1 si absent. */
+static int systemd_listen_fd(void) {
+    const char *lp = getenv("LISTEN_PID");
+    const char *lf = getenv("LISTEN_FDS");
+    if (!lp || !lf) return -1;
+    char *end = NULL;
+    unsigned long pid = strtoul(lp, &end, 10);
+    if (!end || *end != '\0' || pid != (unsigned long)getpid()) return -1;
+    end = NULL;
+    unsigned long n = strtoul(lf, &end, 10);
+    if (!end || *end != '\0' || n < 1) return -1;
+    int fd = 3;
+    int accepting = 0;
+    socklen_t l = sizeof(accepting);
+    if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &l) != 0 || !accepting)
+        return -1;
+    return fd;
+}
+
 static void logmsg(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -460,6 +480,7 @@ int main(int argc, char **argv) {
     const char *cidr_arg = NULL;
     int port_arg = 0;
     int have_port = 0;
+    int budget_set = 0;
     uint32_t budget = CBASH_DEFAULT_BUDGET;
 
     static const struct option opts[] = {
@@ -498,6 +519,7 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 budget = (uint32_t)v;
+                budget_set = 1;
                 break;
             }
             case 'h':
@@ -507,8 +529,38 @@ int main(int argc, char **argv) {
                 return 2;
         }
     }
-    if (!socket_path) {
-        logmsg("cdsm-agent: --socket PATH est obligatoire");
+    if (!socket_path) socket_path = getenv("CBASH_SOCKET");
+    if (!group_name) group_name = getenv("CBASH_GROUP");
+    if (!token_arg) token_arg = getenv("CBASH_TOKEN");
+    if (!cidr_arg) cidr_arg = getenv("CBASH_CIDR");
+    if (!have_port) {
+        const char *pe = getenv("CBASH_PORT");
+        if (pe && *pe) {
+            char *end = NULL;
+            long v = strtol(pe, &end, 10);
+            if (!end || *end != '\0' || v < 1 || v > 65533) {
+                logmsg("cdsm-agent: CBASH_PORT invalide: %s", pe);
+                return 2;
+            }
+            port_arg = (int)v;
+            have_port = 1;
+        }
+    }
+    if (!budget_set) {
+        const char *be = getenv("CBASH_BUDGET");
+        if (be && *be) {
+            char *end = NULL;
+            unsigned long v = strtoul(be, &end, 10);
+            if (!end || *end != '\0' || v < 24 || v > UINT32_MAX) {
+                logmsg("cdsm-agent: CBASH_BUDGET invalide: %s", be);
+                return 2;
+            }
+            budget = (uint32_t)v;
+        }
+    }
+    int inherited_fd = systemd_listen_fd();
+    if (!socket_path && inherited_fd < 0) {
+        logmsg("cdsm-agent: --socket PATH est obligatoire (ou socket systemd active)");
         return 2;
     }
     int want_transport = (token_arg != NULL) || (cidr_arg != NULL) || have_port;
@@ -607,7 +659,13 @@ int main(int argc, char **argv) {
         }
     }
 
-    int lfd = open_listener(socket_path, group_name);
+    int lfd;
+    if (inherited_fd >= 0) {
+        lfd = inherited_fd;
+        logmsg("cdsm-agent: socket active par systemd (fd=%d)", lfd);
+    } else {
+        lfd = open_listener(socket_path, group_name);
+    }
     if (lfd < 0) {
         if (st.inst) cdsm_cleanup(st.inst);
         cbash_vars_free(st.vars);
@@ -623,7 +681,8 @@ int main(int argc, char **argv) {
     (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 
     logmsg("cdsm-agent: pret socket=%s group=%s budget=%u transport=%s",
-           socket_path, group_name ? group_name : "(meme uid)", budget,
+           socket_path ? socket_path : "(systemd)",
+           group_name ? group_name : "(meme uid)", budget,
            want_transport ? "actif" : "inactif");
 
     while (!stop_requested) {
@@ -651,7 +710,7 @@ int main(int argc, char **argv) {
     }
 
     close(lfd);
-    unlink(socket_path);
+    if (inherited_fd < 0 && socket_path) unlink(socket_path);
     if (st.inst) cdsm_cleanup(st.inst);
     cbash_vars_free(st.vars);
     pthread_mutex_destroy(&st.lock);

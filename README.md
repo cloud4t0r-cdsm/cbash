@@ -108,6 +108,11 @@ Pipelines **293** (`b98487c`), **297** (`1522b17`) et **299** (`ea27c71`) :
 `test_agent` 64, `test_builtin` 11, `test_socket_activation` PASS,
 `test_transport` 17.
 
+Pipeline **311** (`ec99bcd`) : **success 4/4** avec le nouveau job
+`m4-bash-patch-job` — clone Savannah `bash-5.3`, patchs officiels GNU
+`bash53-001..015`, `bash/cbash-cluster.patch`, build bash + `sharedvars.so`
+patché, puis `check-m4` **9 assertions PASS**.
+
 ## Dépendances
 
 - `libcdsm` ≥ version à fixer (via `pkg-config libcdsm`), MIT.

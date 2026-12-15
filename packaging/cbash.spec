@@ -26,17 +26,26 @@ bash completion.
 %setup -q
 
 %build
+%if 0%{?portable_stage:1}
+# Binaires construits en base Debian 11 (glibc 2.31) par ci/build_portable_rpm.sh.
+%else
 make CDSM_DIR=%{cdsm_dir} CDSM_RPATH= build/libcbashvars.a build/cdsm-agent
 # Shell cbash = bash 5.3.15 + patch cbash-cluster, et builtin compilé contre
 # les en-têtes patchés (attribut att_cluster).
 M4_WORKDIR="$PWD/m4-build" JOBS="${JOBS:-%{?_smp_build_ncpus}%{!?_smp_build_ncpus:4}}" \
     sh bash/build_patched.sh
+%endif
 
 %install
+%if 0%{?portable_stage:1}
+mkdir -p %{buildroot}
+cp -a %{portable_stage}/usr %{buildroot}/
+%else
 install -D -m 0755 build/cdsm-agent %{buildroot}%{_bindir}/cdsm-agent
 install -D -m 0755 m4-build/build/bash %{buildroot}%{_bindir}/cbash
 install -D -m 0755 m4-build/sharedvars-bash53.so \
     %{buildroot}%{_libdir}/cbash/sharedvars.so
+%endif
 install -D -m 0644 packaging/cbash-completion.bash \
     %{buildroot}%{_datadir}/bash-completion/completions/cbash
 install -D -m 0644 packaging/cbash.env.example \

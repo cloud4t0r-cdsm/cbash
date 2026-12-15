@@ -54,9 +54,10 @@ via `LISTEN_FDS` et ne recrée pas le socket.
 
 ## RPM
 
-`ci/build_portable_rpm.sh` construit `cbash-0.1.0-1.x86_64.rpm` dans un
-conteneur **Debian 11 (glibc 2.31)** avec OpenSSL et zlib statiques, via
-`rpmbuild -bb` et `packaging/cbash.spec` (payload gzip). Le spec construit le
+`ci/build_portable_rpm.sh` compile les binaires dans un conteneur **Debian 11
+(glibc 2.31)** (`buildpack-deps:bullseye`, sans APT) avec OpenSSL et zlib
+statiques, puis empaquette `cbash-0.1.0-1.x86_64.rpm` sur l'hôte avec
+`rpmbuild -bb` et `packaging/cbash.spec` (staging prébuilt, payload gzip). Le spec construit le
 shell patché avec `bash/build_patched.sh` et installe `/usr/bin/cbash`,
 `/usr/bin/cdsm-agent`, `/usr/lib64/cbash/sharedvars.so`, la complétion et les
 unités. Le job CI `rpm-job` conserve le RPM en artifact (`expire_in: never`)

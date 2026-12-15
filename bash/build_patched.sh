@@ -27,14 +27,21 @@ rm -rf "$WORK"
 mkdir -p "$WORK/gnu-patches"
 cd "$WORK"
 
-if ! git clone --depth 1 --branch "$BASH_TAG" "$BASH_REPO" bash-5.3; then
-    echo "build_patched: clone Savannah indisponible, repli tarball GNU" >&2
-    rm -rf bash-5.3
+fetch_bash_tarball() {
     if ! curl -fsS -o bash-5.3.tar.gz "$BASH_TARBALL"; then
         curl -fsS -o bash-5.3.tar.gz "$BASH_TARBALL_FALLBACK"
     fi
     mkdir bash-5.3
     tar -xzf bash-5.3.tar.gz -C bash-5.3 --strip-components=1
+}
+
+if [ "${BASH_TARBALL_ONLY:-0}" = "1" ]; then
+    echo "build_patched: BASH_TARBALL_ONLY=1, tarball GNU (sans clone)" >&2
+    fetch_bash_tarball
+elif ! git clone --depth 1 --branch "$BASH_TAG" "$BASH_REPO" bash-5.3; then
+    echo "build_patched: clone Savannah indisponible, repli tarball GNU" >&2
+    rm -rf bash-5.3
+    fetch_bash_tarball
 fi
 
 i=1
@@ -68,12 +75,14 @@ cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
     -L"$ROOT/build" -lcbashvars -o "$WORK/sharedvars-bash53.so"
 
 # Variante instrumentee ASan/UBSan du builtin (module compile avec libvars).
-cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
-    -I"$WORK/build" -I"$WORK/bash-5.3" \
-    -I"$WORK/bash-5.3/include" -I"$WORK/bash-5.3/builtins" \
-    -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined \
-    -fPIC -shared "$ROOT/libvars/vars.c" "$ROOT/libvars/client.c" \
-    "$ROOT/builtin/sharedvars.c" -o "$WORK/sharedvars-bash53-asan.so"
+if [ "${SKIP_ASAN:-0}" != "1" ]; then
+    cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
+        -I"$WORK/build" -I"$WORK/bash-5.3" \
+        -I"$WORK/bash-5.3/include" -I"$WORK/bash-5.3/builtins" \
+        -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined \
+        -fPIC -shared "$ROOT/libvars/vars.c" "$ROOT/libvars/client.c" \
+        "$ROOT/builtin/sharedvars.c" -o "$WORK/sharedvars-bash53-asan.so"
+fi
 
 ln -sf bash "$WORK/build/cbash"
 
@@ -81,6 +90,6 @@ cat > "$WORK/paths.env" <<EOF
 M4_BASH=$WORK/build/bash
 M4_CBASH=$WORK/build/cbash
 M4_SHAREDVARS=$WORK/sharedvars-bash53.so
-M4_SHAREDVARS_ASAN=$WORK/sharedvars-bash53-asan.so
+M4_SHAREDVARS_ASAN=${WORK}/sharedvars-bash53-asan.so
 EOF
 cat "$WORK/paths.env"

@@ -31,10 +31,10 @@ sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
 > nécessaire.
 >
 > Les noms sont génériques (sans `.fcXX`), mais les binaires sont compilés dans
-> l'image CI Fedora 44 : les dépendances ELF/ABI (glibc, OpenSSL avec
-> `libssl.so.4`/`libcrypto.so.4`, zlib) doivent être présentes sur la cible.
-> Pour une autre distribution, reconstruire depuis les sources dans un
-> environnement compatible.
+> l'image CI Fedora 44 : les dépendances ELF/ABI (glibc, OpenSSL de l'image —
+> `libssl.so.3`/`libcrypto.so.3` en CI, `.so.4` sur Fedora 45 local — et zlib)
+> doivent être présentes sur la cible. Pour une autre distribution, reconstruire
+> depuis les sources dans un environnement compatible.
 
 ### Configuration de l'agent (systemd)
 

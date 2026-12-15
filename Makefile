@@ -16,7 +16,15 @@ CDSM_INC := -I$(CDSM_DIR)/include
 CDSM_LIBDIR := $(abspath $(CDSM_DIR)/build/src/.libs)
 CDSM_LIBS := -L$(CDSM_LIBDIR) -lcdsm -Wl,-rpath,$(CDSM_LIBDIR) -lssl -lcrypto -lz -lpthread
 
-.PHONY: all check check-all check-asan check-agent check-builtin check-transport check-socket clean
+PREFIX   ?= /usr/local
+BINDIR   ?= $(PREFIX)/bin
+LIBDIR   ?= $(PREFIX)/lib
+DATADIR  ?= $(PREFIX)/share
+SYSTEMD_UNIT_DIR ?= /etc/systemd/system
+DESTDIR  ?=
+
+.PHONY: all check check-all check-asan check-agent check-builtin check-transport check-socket \
+	install install-systemd clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
 
@@ -62,6 +70,20 @@ check-socket: $(AGENT) $(BUILTIN) tests/test_socket_activation.sh
 	bash tests/test_socket_activation.sh ./$(AGENT) $(abspath $(BUILTIN))
 
 check-all: check check-asan check-agent check-builtin check-socket check-transport
+
+install: all
+	install -D -m 0755 $(AGENT) $(DESTDIR)$(BINDIR)/cdsm-agent
+	install -D -m 0755 $(BUILTIN) $(DESTDIR)$(LIBDIR)/cbash/sharedvars.so
+	install -D -m 0644 packaging/cbash.bash $(DESTDIR)$(DATADIR)/cbash/cbash.bash
+	install -D -m 0644 packaging/cbash-completion.bash \
+		$(DESTDIR)$(DATADIR)/bash-completion/completions/cbash
+	install -D -m 0644 packaging/cbash.env.example $(DESTDIR)$(DATADIR)/cbash/cbash.env.example
+
+install-systemd:
+	install -D -m 0644 packaging/cbash-agent@.socket \
+		$(DESTDIR)$(SYSTEMD_UNIT_DIR)/cbash-agent@.socket
+	install -D -m 0644 packaging/cbash-agent@.service \
+		$(DESTDIR)$(SYSTEMD_UNIT_DIR)/cbash-agent@.service
 
 check-asan: | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -g -O1 -fno-omit-frame-pointer \

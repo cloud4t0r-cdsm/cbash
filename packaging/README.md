@@ -5,6 +5,16 @@ Jalon M3. L'agent M2 sait déjà recevoir une socket de systemd
 l'environnement (`CBASH_TOKEN`, `CBASH_CIDR`, `CBASH_PORT`, `CBASH_BUDGET`,
 `CBASH_GROUP`) quand elles ne sont pas passées en ligne de commande.
 
+## Installation via Makefile (staging)
+
+```sh
+make install DESTDIR=/tmp/stage PREFIX=/usr/local
+make install-systemd DESTDIR=/tmp/stage
+```
+
+Pose l'agent, le builtin, `cbash.bash` (builtins + `PROMPT_COMMAND=shared_sync`),
+la complétion bash et les unités systemd.
+
 ## Installation manuelle (Fedora)
 
 ```sh

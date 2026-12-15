@@ -76,6 +76,18 @@ make check-all        # toutes les suites ci-dessus
 Le transport lie `../libcdsm/build/src/.libs/libcdsm` par défaut
 (`CDSM_DIR=...` pour surcharger) ; construire `libcdsm` avant.
 
+Installation dans un staging (`DESTDIR`) :
+
+```sh
+make install DESTDIR=/tmp/stage PREFIX=/usr/local
+make install-systemd DESTDIR=/tmp/stage
+```
+
+`make install` pose `cdsm-agent`, `sharedvars.so`, le helper
+`packaging/cbash.bash` (chargement des builtins + `PROMPT_COMMAND=shared_sync`)
+et la complétion bash. `make install-systemd` pose les unités
+`cbash-agent@.socket/.service`.
+
 `include/cbash_vars.h` documente l'API. Format filaire v1 : en-tête 24 o
 (`CBV1`, format, budget, max_seen, count) + entrées triées par nom
 (`name_len`, flags, value_len, version, origin[16], name, value), entiers

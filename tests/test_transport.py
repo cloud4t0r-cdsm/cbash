@@ -6,6 +6,7 @@ et reprise après SIGKILL. Les interactions shell passent par cbash (check-m4).
 """
 import os
 import secrets
+import select
 import socket
 import struct
 import subprocess
@@ -13,7 +14,9 @@ import sys
 import tempfile
 import time
 
-from test_agent import HDR, LIST, SET, GET, DEL, RESET, request, pack_name, parse_wire, wait_socket
+from test_agent import (HDR, MAGIC, VERSION, LIST, SET, GET, DEL, RESET, SUBSCRIBE,
+                        NOTIFY, request, pack_name, parse_wire, wait_socket,
+                        recv_exact)
 
 fails = 0
 checks = 0
@@ -115,6 +118,32 @@ def main():
 
         # Laisser aux deux agents le temps d'un scan (10 s) pour se découvrir.
         time.sleep(12.0)
+
+        # Abonnement persistant sur B : un SET sur A, converge par merge, et
+        # l'agent B doit envoyer un NOTIFY a son abonne local.
+        sub_b = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sub_b.connect(sock_b)
+        sub_b.sendall(HDR.pack(MAGIC, VERSION, SUBSCRIBE, 0))
+        hdr = recv_exact(sub_b, 12)
+        _m, _v, rtype, length = HDR.unpack(hdr)
+        body = recv_exact(sub_b, length)
+        ck(rtype == SUBSCRIBE and struct.unpack("<i", body[:4])[0] == 0,
+           "SUBSCRIBE sur B")
+        ck(rpc_set(sock_a, "NOTIFL", b"v") == 0, "SET NOTIFL sur A")
+        got_notify = False
+        deadline = time.time() + 25.0
+        while time.time() < deadline:
+            r, _, _ = select.select([sub_b], [], [], 0.5)
+            if r:
+                hdr = recv_exact(sub_b, 12)
+                _m, _v, rtype, length = HDR.unpack(hdr)
+                body = recv_exact(sub_b, length)
+                if rtype == NOTIFY and length == 12 and \
+                        struct.unpack("<i", body[:4])[0] == 0:
+                    got_notify = True
+                    break
+        ck(got_notify, "NOTIFY apres merge distant sur B")
+        sub_b.close()
 
         ck(rpc_set(sock_a, "AKEY", b"un") == 0, "SET AKEY sur A")
         ck(rpc_set(sock_b, "BKEY", b"deux") == 0, "SET BKEY sur B")

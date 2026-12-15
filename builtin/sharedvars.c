@@ -22,7 +22,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <sys/socket.h>
 #include <setjmp.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "cbash_client.h"
 #include "cbash_rpc.h"
@@ -57,6 +61,89 @@ static int applying_remote = 0;
 
 #ifdef CBASH_CLUSTER_ATTR
 static int do_sync(int quiet);
+static int do_sync_if_needed(int quiet);
+
+/* Etat de l'abonnement persistant SUBSCRIBE/NOTIFY (par processus shell). */
+static int sub_fd = -1;
+static pid_t sub_pid = 0;
+static unsigned char sub_buf[64];
+static size_t sub_len = 0;
+static uint64_t sub_last_rev = 0;
+static uint64_t sub_applied_rev = 0;
+static int sub_synced = 0;
+static int sub_dirty = 1;
+
+static void sub_close(void) {
+    if (sub_fd >= 0) close(sub_fd);
+    sub_fd = -1;
+    sub_pid = 0;
+    sub_len = 0;
+}
+
+static int sub_ensure(void) {
+    /* Apres fork d'un sous-shell, ne pas partager le fd avec le parent. */
+    if (sub_fd >= 0 && sub_pid != getpid()) {
+        sub_close();
+        sub_dirty = 1;
+    }
+    if (sub_fd >= 0) return 0;
+    const char *sock = agent_socket();
+    if (!sock) return -1;
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) return -1;
+    uint64_t rev = 0;
+    if (cbash_rpc_subscribe(fd, &rev) != 0) {
+        cbash_rpc_close(fd);
+        return -1;
+    }
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    sub_fd = fd;
+    sub_pid = getpid();
+    sub_len = 0;
+    sub_last_rev = rev;
+    if (!sub_synced || rev != sub_applied_rev) sub_dirty = 1;
+    return 0;
+}
+
+/* Lit les trames NOTIFY disponibles sans bloquer. Retourne 1 si au moins une
+   notification a ete traitee, 0 sinon. */
+static int sub_drain(void) {
+    if (sub_fd < 0) return 0;
+    int got = 0;
+    for (;;) {
+        if (sub_len >= sizeof(sub_buf)) { sub_close(); sub_dirty = 1; return got; }
+        ssize_t n = recv(sub_fd, sub_buf + sub_len, sizeof(sub_buf) - sub_len,
+                         MSG_DONTWAIT);
+        if (n > 0) {
+            sub_len += (size_t)n;
+        } else if (n == 0) {
+            sub_close(); sub_dirty = 1; return got;
+        } else {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            sub_close(); sub_dirty = 1; return got;
+        }
+        while (sub_len >= 24) {
+            if (cbr_get_le32(sub_buf) != CBASH_RPC_MAGIC ||
+                cbr_get_le16(sub_buf + 4) != CBASH_RPC_VERSION ||
+                cbr_get_le16(sub_buf + 6) != CBASH_RPC_NOTIFY ||
+                cbr_get_le32(sub_buf + 8) != 12) {
+                sub_close(); sub_dirty = 1; return got;
+            }
+            int32_t status = (int32_t)cbr_get_le32(sub_buf + 12);
+            uint64_t rev = cbr_get_le64(sub_buf + 16);
+            memmove(sub_buf, sub_buf + 24, sub_len - 24);
+            sub_len -= 24;
+            if (status == 0) {
+                sub_last_rev = rev;
+                sub_dirty = 1;
+                got++;
+            }
+        }
+    }
+    return got;
+}
 
 /* Hook appelé par le bash patché pour toute affectation/unset d'une variable
    portant l'attribut cluster (declare -C). */
@@ -84,7 +171,7 @@ static void sharedvars_var_hook(int kind, const char *name, const char *value) {
 
 static void sharedvars_prompt_hook(void) {
     if (!agent_socket()) return;
-    (void)do_sync(1);
+    (void)do_sync_if_needed(1);
 }
 
 extern void cbash_set_var_hook(cbash_var_hook_t fn);
@@ -355,6 +442,34 @@ static int do_sync(int quiet) {
     applying_remote--;
     maybe_make_export_env();
     cbash_vars_free(remote);
+    return rc;
+}
+
+static int do_sync_if_needed(int quiet) {
+    if (!agent_socket()) {
+        if (!quiet) builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    if (sub_ensure() != 0) {
+        /* Repli sur un pull complet si l'abonnement echoue. */
+        int rc = do_sync(quiet);
+        if (rc == EXECUTION_SUCCESS) {
+            sub_synced = 1;
+            sub_dirty = 0;
+        }
+        return rc;
+    }
+    (void)sub_drain();
+    if (sub_synced && !sub_dirty) return EXECUTION_SUCCESS;
+    int rc = do_sync(quiet);
+    if (rc == EXECUTION_SUCCESS) {
+        sub_synced = 1;
+        sub_dirty = 0;
+        sub_applied_rev = sub_last_rev;
+    } else {
+        sub_dirty = 1;
+        sub_close();
+    }
     return rc;
 }
 

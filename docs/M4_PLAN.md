@@ -115,12 +115,12 @@ suivre une branche amont en continu.
 
 ## 9. Limites et suites
 
-- En interactif, la sync a lieu avant chaque invite ; en script, avant chaque
-  commande de haut niveau. Une commande longue ne voit pas les changements
-  distants survenus pendant son exécution (pas de `SUBSCRIBE`/`NOTIFY`).
+- En interactif, l'abonnement `SUBSCRIBE`/`NOTIFY` déclenche la sync avant
+  l'invite ; en script, avant chaque commande de haut niveau. Une commande
+  longue ne voit pas les changements distants survenus pendant son exécution
+  (la notification est appliquée à la frontière de commande suivante).
 - `declare -C`/`local -C` dans une fonction crée une variable locale partagée
   dont les affectations propagent ; pour une variable globale utiliser
   `declare -g -C`.
-- Suites possibles : push `SUBSCRIBE`/`NOTIFY`, packaging générique/statique,
-  tests supplémentaires fonctions/sous-shells (GC automatique TTL et reset LWW
-  livrés).
+- Suites possibles : packaging générique/statique, tests supplémentaires
+  fonctions/sous-shells.

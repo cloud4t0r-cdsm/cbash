@@ -12,7 +12,7 @@ import time
 
 MAGIC = 0x31425243
 VERSION = 1
-PING, SET, DEL, GET, LIST, STATUS, RESET = 1, 2, 3, 4, 5, 6, 7
+PING, SET, DEL, GET, LIST, STATUS, RESET, SUBSCRIBE, NOTIFY = 1, 2, 3, 4, 5, 6, 7, 8, 9
 HDR = struct.Struct("<IHHI")
 
 fails = 0
@@ -188,7 +188,33 @@ def main():
            "STATUS apres RESET (max_seen=7, count=0)")
         st, _ = request(s, GET, pack_name("FOO"))
         ck(st < 0, "GET FOO apres RESET -> introuvable")
+        s.close()
 
+        # SUBSCRIBE/NOTIFY : abonnement persistant puis mutation locale.
+        subs = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        subs.settimeout(3.0)
+        subs.connect(sock_path)
+        st, body = request(subs, SUBSCRIBE)
+        ck(st == 0 and len(body) == 8, "SUBSCRIBE repond la revision")
+        init_rev = struct.unpack("<Q", body)[0]
+        ck(init_rev == 7, "SUBSCRIBE revision initiale")
+        mut = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        mut.connect(sock_path)
+        st, _ = request(mut, SET, pack_name("NOTIF") + struct.pack("<I", 1) + b"x")
+        ck(st == 0, "SET apres SUBSCRIBE")
+        mut.close()
+        hdr = recv_exact(subs, 12)
+        magic, version, rtype, length = HDR.unpack(hdr)
+        body = recv_exact(subs, length)
+        ck(magic == MAGIC and version == VERSION and rtype == NOTIFY and length == 12,
+           "trame NOTIFY recue")
+        ck(struct.unpack("<i", body[:4])[0] == 0 and
+           struct.unpack_from("<Q", body, 4)[0] == init_rev + 1,
+           "NOTIFY porte la nouvelle revision")
+        subs.close()
+
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(sock_path)
         st, _ = request(s, 99)
         ck(st < 0, "type inconnu refuse")
 

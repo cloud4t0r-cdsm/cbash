@@ -25,11 +25,14 @@ automatiques.
 
 GC des tombes : automatique avec TTL configurable (`CBASH_TOMBSTONE_TTL_S`,
 défaut 7 jours, intervalle `CBASH_GC_INTERVAL_S`, défaut 60 s) et purge
-immédiate possible via `shared_reset --yes` (marqueur de reset LWW). Limites
-v1 restantes : pas encore de push `SUBSCRIBE`/`NOTIFY` (synchronisation au
-prompt / avant chaque commande de haut niveau), pas de rafraîchissement pendant
-une commande longue, et nœuds hors ligne plus longtemps que le TTL des tombes
-à prendre en compte pour le GC.
+immédiate possible via `shared_reset --yes` (marqueur de reset LWW).
+`SUBSCRIBE`/`NOTIFY` : chaque `cbash` garde un abonnement persistant auprès de
+l'agent ; un changement local ou fusionné envoie une notification de révision
+et le shell ne refait un `LIST` qu'à ce moment-là (repli pull complet à la
+reconnexion). La synchronisation reste appliquée aux frontières de commande
+(prompt / commande de haut niveau), pas au milieu d'une commande bloquante.
+Limite restante : nœuds hors ligne plus longtemps que le TTL des tombes à
+prendre en compte pour le GC.
 
 ## Installation et exemples
 
@@ -135,9 +138,9 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md),
 ```sh
 make check            # test_vars, 426 assertions attendues
 make check-asan       # ASan + UBSan + LeakSanitizer
-make check-agent      # RPC agent, 90 assertions attendues
+make check-agent      # RPC agent, 99 assertions attendues
 make check-socket     # socket activation via systemd-socket-activate
-make check-transport  # deux agents loopback libcdsm, 22 assertions (~45 s)
+make check-transport  # deux agents loopback libcdsm, 25 assertions (~55 s)
 make check-auth       # auth multi-uid (root + setpriv, 8 assertions)
 make check-asan-agent # test_agent + test_transport sous ASan/UBSan
 
@@ -206,10 +209,10 @@ désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
 
 M0 à M4 livrés. Durcissement v1 fait : test d'auth multi-uid automatisé,
 agent et builtin M4 sous ASan/UBSan, token `/etc/cbash/*.env` en `0600 root:root`,
-reset LWW `shared_reset --yes` (format filaire v3) et GC automatique TTL des
-tombes (`CBASH_TOMBSTONE_TTL_S`). Reste à traiter pour la v1 publique :
-`SUBSCRIBE`/`NOTIFY`, packaging générique/statique, scénario systemd complet
-rejoué sur cible, extension des cas limites M4 (fonctions/sous-shells).
+reset LWW `shared_reset --yes` (format filaire v3), GC automatique TTL des
+tombes (`CBASH_TOMBSTONE_TTL_S`) et `SUBSCRIBE`/`NOTIFY` persistant. Reste à
+traiter pour la v1 publique : packaging générique/statique, scénario systemd
+complet rejoué sur cible, extension des cas limites M4 (fonctions/sous-shells).
 
 ## Licence
 

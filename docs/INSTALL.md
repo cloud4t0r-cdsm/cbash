@@ -99,14 +99,19 @@ n'est à configurer.
 
 ### Synchronisation automatique
 
-- **Shell interactif** : la table de l'agent est relue avant chaque invite
-  (hook interne, sans `PROMPT_COMMAND`). Les variables distantes apparaissent
-  et les tombes distantes retirent les variables locales entre deux commandes.
+- **Shell interactif** : le builtin garde un abonnement persistant
+  `SUBSCRIBE` auprès de l'agent ; chaque changement local ou fusionné envoie
+  une notification de révision (`NOTIFY`). Le hook interne (sans
+  `PROMPT_COMMAND`) ne relit la table (`LIST`) que si une notification est
+  arrivée (ou à la première synchro / après reconnexion). Les variables
+  distantes apparaissent et les tombes distantes retirent les variables
+  locales entre deux commandes.
 - **Scripts et `cbash -c`** : la table est relue avant la première commande et
   avant chaque commande de haut niveau d'un script. Une variable récupérée
   ainsi porte l'attribut `C` ; ses affectations ultérieures sont propagées.
-- **Pendant une commande longue** : la synchronisation a lieu avant la commande
-  suivante, pas en arrière-plan au milieu de son exécution.
+- **Pendant une commande longue** : la notification est mise en file et la
+  synchronisation s'applique avant la commande suivante, pas en arrière-plan au
+  milieu d'une commande bloquante (bash reste mono-thread pour ses variables).
 - **Conflits** : chaque écriture reçoit un couple Lamport `(version, origine)` ;
   en cas d'écritures concurrentes sur la même clé, le gagnant LWW est
   déterministe et identique sur tous les nœuds.

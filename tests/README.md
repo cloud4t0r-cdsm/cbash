@@ -10,12 +10,13 @@
   après `bash/build_patched.sh` ; `make check-asan-m4` rejoue les 31
   assertions avec le builtin compilé ASan/UBSan (`M4_SHAREDVARS_ASAN`,
   `LD_PRELOAD` libasan, `detect_leaks=0`).
-- Transport M1/M2 (`test_transport.py`, **22 assertions**, ~45 s) : deux
+- Transport M1/M2 (`test_transport.py`, **25 assertions**, ~55 s) : deux
   agents loopback (`127.99.0.1/.2`, segments SHM suffixés, port aléatoire),
   clés concurrentes conservées, même clé → même gagnant LWW des deux côtés,
   tombstone propagée, **redémarrage brutal SIGKILL de B** avec reprise de
-  `max_seen`/état A, **reset LWW propagé en ligne** (tables vidées + écriture
-  post-reset convergée), puis remise à zéro par arrêt/redémarrage complet.
+  `max_seen`/état A, **`NOTIFY` reçu sur B après merge distant**, reset LWW
+  propagé en ligne (tables vidées + écriture post-reset convergée), puis remise
+  à zéro par arrêt/redémarrage complet.
 - Tests unitaires `libvars` (`test_vars`, **426 assertions**) : sérialisation,
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
   clés concurrentes, même clé, tombstones, résurrection), GC automatique des
@@ -29,11 +30,12 @@
   sous uid `nobody` avec groupe autorisé → client root accepté ; groupe non
   autorisé → refusé et journalisé (`SO_PEERCRED`/`SO_PEERGROUPS`).
 - Unités systemd : `systemd-analyze verify --root=<staging>` OK.
-- Tests RPC agent (`test_agent.py`, **90 assertions**, dont valeur binaire
+- Tests RPC agent (`test_agent.py`, **99 assertions**, dont valeur binaire
   avec NUL) : `PING`, `SET`, `DEL`, `GET` (tombe comprise), `LIST`
   (wire libvars), `STATUS`, noms/valeurs invalides, trames malformées, budget
   serré, refus d'un second agent sur le même socket, arrêt propre SIGTERM.
   Auth : même uid ou groupe autorisé (`SO_PEERCRED` + `SO_PEERGROUPS`).
+  Abonnement `SUBSCRIBE` persistant + trame `NOTIFY` après SET.
 - Agent sous ASan/UBSan (`make check-asan-agent`) : `test_agent` 90 assertions
   et `test_transport` 22 assertions relancés sur `build/cdsm-agent-asan`.
 - GC automatique côté agent : `test_agent` démarre un agent avec

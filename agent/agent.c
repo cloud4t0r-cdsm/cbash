@@ -29,11 +29,29 @@
 
 static volatile sig_atomic_t stop_requested = 0;
 
-typedef struct {
+typedef struct agent_state agent_state_t;
+typedef struct subscriber subscriber_t;
+
+struct subscriber {
+    int fd;
+    int pipe_r;
+    int pipe_w;
+    int active;
+    int done;
+    uint64_t initial_rev;
+    pthread_t tid;
+    agent_state_t *st;
+    subscriber_t *next;
+};
+
+struct agent_state {
     cbash_vars_t *vars;
     pthread_mutex_t lock;      /* ordre : lock SHM libcdsm -> lock vars */
     cdsm_shm_info_t *inst;     /* NULL = mode standalone M0 (sans réseau) */
-} agent_state_t;
+    uint64_t revision;
+    pthread_mutex_t subs_lock;
+    subscriber_t *subs;
+};
 
 static void on_signal(int sig) {
     (void)sig;
@@ -146,6 +164,8 @@ static int sync_shm_locked(agent_state_t *st) {
     return CBASH_VARS_OK;
 }
 
+static void agent_notify_subscribers(agent_state_t *st);
+
 /* Hook appelé par libcdsm SOUS cdsm_shm_lock : fusionne la table distante
    (wire libvars précédé de sa longueur) et réécrit le segment. */
 static int agent_merge_cb(void *ctx, const unsigned char *remote, size_t remote_len) {
@@ -157,15 +177,20 @@ static int agent_merge_cb(void *ctx, const unsigned char *remote, size_t remote_
     pthread_mutex_lock(&st->lock);
     int changed = 0;
     int rc = cbash_vars_merge_ex(st->vars, remote + 4, wlen, &changed);
+    int notify = 0;
     if (rc == CBASH_VARS_OK) {
         int wrc = sync_shm_locked(st);
         if (wrc != CBASH_VARS_OK) {
             logmsg("cdsm-agent: ecriture SHM apres merge impossible: %s",
                    cbash_vars_strerror(wrc));
             rc = wrc;
+        } else if (changed) {
+            st->revision++;
+            notify = 1;
         }
     }
     pthread_mutex_unlock(&st->lock);
+    if (notify) agent_notify_subscribers(st);
     return (rc == CBASH_VARS_OK) ? changed : rc;
 }
 
@@ -187,16 +212,20 @@ static void agent_gc_run(agent_state_t *st, uint64_t ttl, uint64_t now) {
     if (lrc != CBASH_VARS_OK) return;
     size_t purged = 0;
     int rc = cbash_vars_gc(st->vars, now, ttl, &purged);
+    int notify = 0;
     if (rc == CBASH_VARS_OK && purged > 0) {
         int wrc = sync_shm_locked(st);
         if (wrc != CBASH_VARS_OK) {
             logmsg("cdsm-agent: ecriture SHM apres GC impossible: %s",
                    cbash_vars_strerror(wrc));
         } else {
+            st->revision++;
+            notify = 1;
             logmsg("cdsm-agent: GC tombes: %zu entree(s) purgees", purged);
         }
     }
     local_write_end(st);
+    if (notify) agent_notify_subscribers(st);
 }
 
 /* Autorise le propriétaire de l'agent et les membres du groupe autorisé.
@@ -250,6 +279,164 @@ static int send_status(int fd, uint16_t type, int32_t status,
     return rc;
 }
 
+/* ---- Abonnements persistants SUBSCRIBE/NOTIFY ----------------------- */
+
+static void agent_notify_subscribers(agent_state_t *st) {
+    if (!st) return;
+    const char wake = 1;
+    pthread_mutex_lock(&st->subs_lock);
+    for (subscriber_t *sub = st->subs; sub; sub = sub->next) {
+        if (sub->active && sub->pipe_w >= 0) {
+            ssize_t r = write(sub->pipe_w, &wake, 1);
+            (void)r;
+        }
+    }
+    pthread_mutex_unlock(&st->subs_lock);
+}
+
+static void *subscriber_thread(void *arg) {
+    subscriber_t *sub = arg;
+    agent_state_t *st = sub->st;
+    unsigned char hdr[12];
+    if (read_exact(sub->fd, hdr, sizeof(hdr)) != 0 ||
+        cbr_get_le32(hdr) != CBASH_RPC_MAGIC ||
+        cbr_get_le16(hdr + 4) != CBASH_RPC_VERSION ||
+        cbr_get_le16(hdr + 6) != CBASH_RPC_SUBSCRIBE ||
+        cbr_get_le32(hdr + 8) != 0) {
+        send_status(sub->fd, CBASH_RPC_SUBSCRIBE, CBASH_RPC_ERR_PROTO, NULL, 0);
+        goto out;
+    }
+    unsigned char revbuf[8];
+    cbr_put_le64(revbuf, sub->initial_rev);
+    if (send_status(sub->fd, CBASH_RPC_SUBSCRIBE, CBASH_VARS_OK, revbuf, 8) != 0)
+        goto out;
+
+    for (;;) {
+        if (stop_requested) break;
+        struct pollfd pfds[2] = {
+            { .fd = sub->fd, .events = POLLIN, .revents = 0 },
+            { .fd = sub->pipe_r, .events = POLLIN, .revents = 0 },
+        };
+        int pr = poll(pfds, 2, 500);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (stop_requested) break;
+        if (pfds[1].revents & POLLIN) {
+            char drain[64];
+            while (read(sub->pipe_r, drain, sizeof(drain)) > 0) { }
+            uint64_t rev;
+            pthread_mutex_lock(&st->lock);
+            rev = st->revision;
+            pthread_mutex_unlock(&st->lock);
+            cbr_put_le64(revbuf, rev);
+            if (send_status(sub->fd, CBASH_RPC_NOTIFY, CBASH_VARS_OK, revbuf, 8) != 0)
+                break;
+        }
+        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {
+            char extra[32];
+            ssize_t n = recv(sub->fd, extra, sizeof(extra), 0);
+            if (n <= 0) break;
+            break; /* aucun autre trafic attendu sur une connexion abonnee */
+        }
+    }
+out:
+    pthread_mutex_lock(&st->subs_lock);
+    sub->active = 0;
+    sub->done = 1;
+    if (sub->fd >= 0) { close(sub->fd); sub->fd = -1; }
+    if (sub->pipe_r >= 0) { close(sub->pipe_r); sub->pipe_r = -1; }
+    if (sub->pipe_w >= 0) { close(sub->pipe_w); sub->pipe_w = -1; }
+    pthread_mutex_unlock(&st->subs_lock);
+    return NULL;
+}
+
+static int agent_start_subscriber(agent_state_t *st, int cfd) {
+    subscriber_t *sub = calloc(1, sizeof(*sub));
+    if (!sub) return -1;
+    int pfd[2];
+    if (pipe(pfd) != 0) { free(sub); return -1; }
+    (void)fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    (void)fcntl(pfd[1], F_SETFL, O_NONBLOCK);
+    sub->fd = cfd;
+    sub->pipe_r = pfd[0];
+    sub->pipe_w = pfd[1];
+    sub->st = st;
+    sub->active = 1;
+    pthread_mutex_lock(&st->lock);
+    sub->initial_rev = st->revision;
+    pthread_mutex_lock(&st->subs_lock);
+    sub->next = st->subs;
+    st->subs = sub;
+    pthread_mutex_unlock(&st->subs_lock);
+    if (pthread_create(&sub->tid, NULL, subscriber_thread, sub) != 0) {
+        pthread_mutex_lock(&st->subs_lock);
+        st->subs = sub->next;
+        pthread_mutex_unlock(&st->subs_lock);
+        pthread_mutex_unlock(&st->lock);
+        close(sub->fd); close(sub->pipe_r); close(sub->pipe_w);
+        free(sub);
+        return -1;
+    }
+    pthread_mutex_unlock(&st->lock);
+    return 0;
+}
+
+static void agent_reap_subscribers(agent_state_t *st) {
+    subscriber_t *done_list = NULL;
+    pthread_mutex_lock(&st->subs_lock);
+    subscriber_t **pp = &st->subs;
+    while (*pp) {
+        if ((*pp)->done) {
+            subscriber_t *n = *pp;
+            *pp = n->next;
+            n->next = done_list;
+            done_list = n;
+        } else {
+            pp = &(*pp)->next;
+        }
+    }
+    pthread_mutex_unlock(&st->subs_lock);
+    while (done_list) {
+        subscriber_t *n = done_list;
+        done_list = n->next;
+        pthread_join(n->tid, NULL);
+        free(n);
+    }
+}
+
+static void agent_stop_subscribers(agent_state_t *st) {
+    const char wake = 1;
+    pthread_mutex_lock(&st->subs_lock);
+    for (subscriber_t *sub = st->subs; sub; sub = sub->next) {
+        if (sub->active && sub->pipe_w >= 0) {
+            ssize_t r = write(sub->pipe_w, &wake, 1);
+            (void)r;
+        }
+    }
+    pthread_mutex_unlock(&st->subs_lock);
+    while (st->subs) {
+        subscriber_t *n = st->subs;
+        st->subs = n->next;
+        pthread_join(n->tid, NULL);
+        free(n);
+    }
+}
+
+static int peek_request_type(int cfd, uint16_t *type, uint32_t *len) {
+    struct timeval tv = { .tv_sec = AGENT_IO_TIMEOUT_S, .tv_usec = 0 };
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    unsigned char hdr[12];
+    ssize_t n = recv(cfd, hdr, sizeof(hdr), MSG_PEEK | MSG_WAITALL);
+    if (n != (ssize_t)sizeof(hdr)) return -1;
+    if (cbr_get_le32(hdr) != CBASH_RPC_MAGIC ||
+        cbr_get_le16(hdr + 4) != CBASH_RPC_VERSION) return -1;
+    *type = cbr_get_le16(hdr + 6);
+    *len = cbr_get_le32(hdr + 8);
+    return 0;
+}
+
 static int parse_name(const unsigned char *p, size_t len,
                       char name[CBASH_VAR_NAME_MAX + 1], size_t *used) {
     if (len < 2) return -1;
@@ -289,15 +476,20 @@ static int handle_request(int cfd, agent_state_t *st,
             int lrc = local_write_begin(st);
             if (lrc != CBASH_VARS_OK) { status = lrc; break; }
             status = cbash_vars_set(st->vars, name, value, vlen, &version);
+            int notify = 0;
             if (status == CBASH_VARS_OK) {
                 int wrc = sync_shm_locked(st);
                 if (wrc != CBASH_VARS_OK) {
                     logmsg("cdsm-agent: ecriture SHM apres SET impossible: %s",
                            cbash_vars_strerror(wrc));
                     status = wrc;
+                } else {
+                    st->revision++;
+                    notify = 1;
                 }
             }
             local_write_end(st);
+            if (notify) agent_notify_subscribers(st);
             if (status == CBASH_VARS_OK) {
                 cbr_put_le64(extra, version);
                 elen = 8;
@@ -315,15 +507,20 @@ static int handle_request(int cfd, agent_state_t *st,
             int lrc = local_write_begin(st);
             if (lrc != CBASH_VARS_OK) { status = lrc; break; }
             status = cbash_vars_del(st->vars, name, &version);
+            int notify = 0;
             if (status == CBASH_VARS_OK) {
                 int wrc = sync_shm_locked(st);
                 if (wrc != CBASH_VARS_OK) {
                     logmsg("cdsm-agent: ecriture SHM apres DEL impossible: %s",
                            cbash_vars_strerror(wrc));
                     status = wrc;
+                } else {
+                    st->revision++;
+                    notify = 1;
                 }
             }
             local_write_end(st);
+            if (notify) agent_notify_subscribers(st);
             if (status == CBASH_VARS_OK) {
                 cbr_put_le64(extra, version);
                 elen = 8;
@@ -368,15 +565,20 @@ static int handle_request(int cfd, agent_state_t *st,
             int lrc = local_write_begin(st);
             if (lrc != CBASH_VARS_OK) { status = lrc; break; }
             status = cbash_vars_reset(st->vars, &version);
+            int notify = 0;
             if (status == CBASH_VARS_OK) {
                 int wrc = sync_shm_locked(st);
                 if (wrc != CBASH_VARS_OK) {
                     logmsg("cdsm-agent: ecriture SHM apres RESET impossible: %s",
                            cbash_vars_strerror(wrc));
                     status = wrc;
+                } else {
+                    st->revision++;
+                    notify = 1;
                 }
             }
             local_write_end(st);
+            if (notify) agent_notify_subscribers(st);
             if (status == CBASH_VARS_OK) {
                 cbr_put_le64(extra, version);
                 elen = 8;
@@ -622,6 +824,11 @@ int main(int argc, char **argv) {
         logmsg("cdsm-agent: pthread_mutex_init impossible");
         return 1;
     }
+    if (pthread_mutex_init(&st.subs_lock, NULL) != 0) {
+        logmsg("cdsm-agent: pthread_mutex_init subs impossible");
+        pthread_mutex_destroy(&st.lock);
+        return 1;
+    }
     st.vars = cbash_vars_new(budget);
     if (!st.vars) {
         logmsg("cdsm-agent: creation de la table impossible (budget %u)", budget);
@@ -759,7 +966,15 @@ int main(int argc, char **argv) {
             close(cfd);
             continue;
         }
-        handle_client(cfd, &st);
+        uint16_t first_type = 0;
+        uint32_t first_len = 0;
+        if (peek_request_type(cfd, &first_type, &first_len) == 0 &&
+            first_type == CBASH_RPC_SUBSCRIBE && first_len == 0) {
+            if (agent_start_subscriber(&st, cfd) != 0) close(cfd);
+        } else {
+            handle_client(cfd, &st);
+        }
+        agent_reap_subscribers(&st);
         if (gc_interval > 0) {
             time_t now = time(NULL);
             if (now >= next_gc) {
@@ -772,7 +987,9 @@ int main(int argc, char **argv) {
     close(lfd);
     if (inherited_fd < 0 && socket_path) unlink(socket_path);
     if (st.inst) cdsm_cleanup(st.inst);
+    agent_stop_subscribers(&st);
     cbash_vars_free(st.vars);
+    pthread_mutex_destroy(&st.subs_lock);
     pthread_mutex_destroy(&st.lock);
     logmsg("cdsm-agent: arret");
     return 0;

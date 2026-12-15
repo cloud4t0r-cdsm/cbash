@@ -36,6 +36,8 @@ le socket RPC (`CDSM_AGENT_SYNC_TIMEOUT_MS`, défaut 5000 ms, borné à 60 s).
 Cela évite qu'une écriture post-redémarrage parte avec `max_seen=0` et perde
 au merge. Un cluster vide ou injoignable n'est pas bloqué au-delà du timeout.
 
-Limites v1 assumées : un seul client traité à la fois (connexion courte ou
-client unique), pas de `SUBSCRIBE`/`NOTIFY` (le shell `cbash` resynchronise
-automatiquement avant chaque prompt/commande), pas de GC des tombes.
+Abonnements : `SUBSCRIBE` reste ouvert dans un thread dédié ; quand la table
+change (SET/DEL/RESET local, merge distant ou GC), l'agent diffuse une trame
+`NOTIFY` (révision). Les requêtes courtes restent traitées en série par la
+boucle principale. GC automatique : `CBASH_TOMBSTONE_TTL_S` (défaut 7 jours) et
+`CBASH_GC_INTERVAL_S` (défaut 60 s, 0 désactive).

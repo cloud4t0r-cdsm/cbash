@@ -230,3 +230,15 @@ int cbash_rpc_reset(int fd, uint64_t *out_version) {
     free(body);
     return rc;
 }
+
+int cbash_rpc_subscribe(int fd, uint64_t *out_revision) {
+    unsigned char *body = NULL;
+    uint32_t blen = 0;
+    int rc = rpc_call(fd, CBASH_RPC_SUBSCRIBE, NULL, 0, &body, &blen);
+    if (rc == 0) {
+        if (!body || blen != 8) rc = CBASH_RPC_ERR_PROTO;
+        else if (out_revision) *out_revision = cbr_get_le64(body);
+    }
+    free(body);
+    return rc;
+}

@@ -31,7 +31,7 @@ DATADIR  ?= $(PREFIX)/share
 SYSTEMD_UNIT_DIR ?= /etc/systemd/system
 DESTDIR  ?=
 
-.PHONY: all check check-all check-m4 check-asan check-asan-agent check-auth \
+.PHONY: all check check-all check-m4 check-asan-m4 check-asan check-asan-agent check-auth \
 	check-agent check-transport check-socket install install-cbash install-systemd clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
@@ -82,6 +82,16 @@ check-m4: $(AGENT) tests/test_m4_patch.sh
 		echo "check-m4: SKIP (M4_BASH=... M4_SHAREDVARS=... requis)"; \
 	else \
 		bash tests/test_m4_patch.sh "$(M4_BASH)" "$(M4_SHAREDVARS)" ./$(AGENT); \
+	fi
+
+check-asan-m4: $(AGENT) tests/test_m4_patch.sh
+	@if [ -z "$(M4_BASH)" ] || [ -z "$(M4_SHAREDVARS_ASAN)" ]; then \
+		echo "check-asan-m4: SKIP (M4_BASH=... M4_SHAREDVARS_ASAN=... requis)"; \
+	else \
+		LD_PRELOAD="$(shell $(CC) -print-file-name=libasan.so.8)" \
+		ASAN_OPTIONS='detect_leaks=0:abort_on_error=1' \
+		UBSAN_OPTIONS='halt_on_error=1:abort_on_error=1' \
+		bash tests/test_m4_patch.sh "$(M4_BASH)" "$(M4_SHAREDVARS_ASAN)" ./$(AGENT); \
 	fi
 
 check-all: check check-asan check-agent check-socket check-transport check-auth

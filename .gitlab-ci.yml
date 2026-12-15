@@ -61,6 +61,7 @@ m4-bash-patch-job:
     - sh bash/build_patched.sh
     - . /tmp/cbash-m4/paths.env
     - make CDSM_DIR="$LIBDSM_DIR" check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
+    - make CDSM_DIR="$LIBDSM_DIR" check-asan-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS_ASAN="$M4_SHAREDVARS_ASAN"
   tags:
     - docker
   rules:

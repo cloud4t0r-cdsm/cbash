@@ -67,11 +67,20 @@ cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
     -fPIC -shared "$ROOT/builtin/sharedvars.c" \
     -L"$ROOT/build" -lcbashvars -o "$WORK/sharedvars-bash53.so"
 
+# Variante instrumentee ASan/UBSan du builtin (module compile avec libvars).
+cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
+    -I"$WORK/build" -I"$WORK/bash-5.3" \
+    -I"$WORK/bash-5.3/include" -I"$WORK/bash-5.3/builtins" \
+    -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined \
+    -fPIC -shared "$ROOT/libvars/vars.c" "$ROOT/libvars/client.c" \
+    "$ROOT/builtin/sharedvars.c" -o "$WORK/sharedvars-bash53-asan.so"
+
 ln -sf bash "$WORK/build/cbash"
 
 cat > "$WORK/paths.env" <<EOF
 M4_BASH=$WORK/build/bash
 M4_CBASH=$WORK/build/cbash
 M4_SHAREDVARS=$WORK/sharedvars-bash53.so
+M4_SHAREDVARS_ASAN=$WORK/sharedvars-bash53-asan.so
 EOF
 cat "$WORK/paths.env"

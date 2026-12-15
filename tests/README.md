@@ -5,7 +5,9 @@
   `declare -C`, propagation SET/UNSET, sync automatique en `-c`, script stdin
   et prompt interactif, tombe distante, sous-shell, `declare +C`, refus des
   tableaux, `shared_export`/`shared_unset`/`shared_status`/`shared_list`,
-  `cbash --version`. Lancé via `make check-m4` après `bash/build_patched.sh`.
+  `cbash --version`. Lancé via `make check-m4` après `bash/build_patched.sh` ;
+  `make check-asan-m4` rejoue les 25 assertions avec le builtin compilé
+  ASan/UBSan (`M4_SHAREDVARS_ASAN`, `LD_PRELOAD` libasan, `detect_leaks=0`).
 - Transport M1/M2 (`test_transport.py`, **18 assertions**, ~45 s) : deux
   agents loopback (`127.99.0.1/.2`, segments SHM suffixés, port aléatoire),
   clés concurrentes conservées, même clé → même gagnant LWW des deux côtés,

@@ -182,6 +182,8 @@ make CDSM_DIR=../libcdsm             # agent + libcbashvars + builtin
 sh bash/build_patched.sh             # -> /tmp/cbash-m4/paths.env
 . /tmp/cbash-m4/paths.env
 make CDSM_DIR=../libcdsm check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
+make CDSM_DIR=../libcdsm check-asan-m4 M4_BASH="$M4_BASH" \
+     M4_SHAREDVARS_ASAN="$M4_SHAREDVARS_ASAN"
 
 sudo make install CDSM_DIR=../libcdsm PREFIX=/usr LIBDIR=/usr/lib64
 sudo make install-cbash M4_CBASH="$M4_CBASH" M4_SHAREDVARS="$M4_SHAREDVARS" \

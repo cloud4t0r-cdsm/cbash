@@ -142,6 +142,8 @@ sh bash/build_patched.sh
 . /tmp/cbash-m4/paths.env
 make CDSM_DIR=../libcdsm check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
                       # cbash auto-chargé/sync auto, 25 assertions attendues
+make CDSM_DIR=../libcdsm check-asan-m4 M4_BASH="$M4_BASH" \
+     M4_SHAREDVARS_ASAN="$M4_SHAREDVARS_ASAN"   # même scénario sous ASan/UBSan
 ```
 
 Le transport lie `../libcdsm/build/src/.libs/libcdsm` par défaut
@@ -172,7 +174,7 @@ little-endian. Une tombe a `flags=1` et `value_len=0`.
 (`make check`, `make check-asan`, `make check-asan-agent`), `integration-job`
 (`check-agent`, `check-auth`, `check-socket`, `check-transport`),
 `m4-bash-patch-job` (construit bash patché depuis Savannah + patchs GNU, puis
-`make check-m4`) et `rpm-job` (construit
+`make check-m4` et `make check-asan-m4`) et `rpm-job` (construit
 `cbash-0.1.0-1.x86_64.rpm` dans `rpm/`, artifact `expire_in: never`,
 et l'uploade en Generic Package sur tag). Le RPM contient le shell `cbash`,
 l'agent, le builtin compilé contre les en-têtes patchés, la complétion et les
@@ -199,8 +201,8 @@ désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
 ## Feuille de route
 
 M0 à M4 livrés. Durcissement v1 fait : test d'auth multi-uid automatisé,
-agent sous ASan/UBSan, token `/etc/cbash/*.env` en `0600 root:root`, procédure
-de remise à zéro des tombes documentée et testée. Reste à traiter si besoin :
+agent et builtin M4 sous ASan/UBSan, token `/etc/cbash/*.env` en `0600 root:root`,
+procédure de remise à zéro des tombes documentée et testée. Reste à traiter si besoin :
 push `SUBSCRIBE`/`NOTIFY` pour rafraîchir pendant une commande longue, GC
 automatique des tombes, scénario systemd complet rejoué sur cible, extension
 des cas limites M4 (fonctions/sous-shells).

@@ -159,6 +159,10 @@ Pipeline **311** (`ec99bcd`) : **success 4/4** avec le nouveau job
 `bash53-001..015`, `bash/cbash-cluster.patch`, build bash + `sharedvars.so`
 patché, puis `check-m4` **9 assertions PASS**.
 
+Pipeline **321** (`39d8415`) : **success 6/6**, dont `rpm-job` — artifact
+`rpm/cbash-0.1.0-1.fc44.x86_64.rpm` (`expire_in: never`). Le job `libcdsm`
+équivalent (**320**, `d4342b0`) produit `rpm/libcdsm-1.0.0-1.fc44.x86_64.rpm`.
+
 ## Dépendances
 
 - `libcdsm` ≥ version à fixer (via `pkg-config libcdsm`), MIT.

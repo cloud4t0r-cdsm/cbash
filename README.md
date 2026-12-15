@@ -25,6 +25,50 @@ Limites v1 assumées : pas de push `SUBSCRIBE`/`NOTIFY` (pull via
 `shared_sync`/`PROMPT_COMMAND`), pas de GC des tombes (table bornée par le
 budget).
 
+## Installation et exemples
+
+**Procédure complète (RPM x86_64, sources, systemd, exemples bash et M4) :
+[`docs/INSTALL.md`](docs/INSTALL.md).**
+
+Résumé :
+
+```sh
+# RPM (artifacts de pipeline ou Generic Packages sur tag)
+sudo dnf install ./libcdsm-1.0.0-1.fc44.x86_64.rpm ./cbash-0.1.0-1.fc44.x86_64.rpm
+
+# ou depuis les sources
+cd ../libcdsm && ./autoregenere.sh && cd build && sudo make install && sudo ldconfig
+cd /chemin/cbash && make CDSM_DIR=../libcdsm
+sudo make install CDSM_DIR=../libcdsm PREFIX=/usr LIBDIR=/usr/lib64
+sudo make install-systemd SYSTEMD_UNIT_DIR=/usr/lib/systemd/system
+```
+
+Exemple minimal avec un agent de test :
+
+```sh
+./build/cdsm-agent --socket /tmp/cbash.sock &
+export CBASH_SOCKET=/tmp/cbash.sock
+source packaging/cbash.bash
+
+shared_export FOO=bar
+echo "$FOO"
+shared_get FOO
+shared_sync
+shared_unset FOO
+```
+
+Exemple avec le shell patché M4 (`declare -C`, sync automatique au prompt) :
+
+```sh
+make && sh bash/build_patched.sh
+. /tmp/cbash-m4/paths.env
+"$M4_CBASH" --version        # GNU bash ... + cbash 0.1.0@cloud4t0r
+"$M4_CBASH" --noprofile --norc
+# dans ce shell :
+enable -f /tmp/cbash-m4/sharedvars-bash53.so shared_export
+declare -C FOO=bar && FOO=baz && shared_get FOO
+```
+
 ## Architecture retenue
 
 ```
@@ -95,10 +139,12 @@ little-endian. Une tombe a `flags=1` et `value_len=0`.
 
 ## CI GitLab
 
-`.gitlab-ci.yml` définit quatre jobs : `build-job`, `unit-test-job`
+`.gitlab-ci.yml` définit cinq jobs : `build-job`, `unit-test-job`
 (`make check`, `make check-asan`), `integration-job` (`check-agent`,
-`check-builtin`, `check-socket`, `check-transport`) et `m4-bash-patch-job`
-(construit bash patché depuis Savannah + patchs GNU, puis `make check-m4`).
+`check-builtin`, `check-socket`, `check-transport`), `m4-bash-patch-job`
+(construit bash patché depuis Savannah + patchs GNU, puis `make check-m4`) et
+`rpm-job` (construit `cbash-0.1.0-1.fc<dist>.x86_64.rpm` dans `rpm/`, artifact
+`expire_in: never`, et l'uploade en Generic Package sur tag).
 Chaque job clone `cdsm/libcdsm` via `CI_JOB_TOKEN` (allowlist du projet
 libcdsm), l'installe dans un répertoire de job puis compile `cbash` avec
 `CDSM_DIR=...`.

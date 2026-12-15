@@ -14,7 +14,15 @@ BASH_INC := -I/usr/include/bash -I/usr/include/bash/include -I/usr/include/bash/
 CDSM_DIR ?= ../libcdsm
 CDSM_INC := -I$(CDSM_DIR)/include
 CDSM_LIBDIR := $(abspath $(CDSM_DIR)/build/src/.libs)
-CDSM_LIBS := -L$(CDSM_LIBDIR) -lcdsm -Wl,-rpath,$(CDSM_LIBDIR) -lssl -lcrypto -lz -lpthread
+# En RPM, CDSM_RPATH= vide : le binaire doit trouver libcdsm dans /usr/lib64.
+CDSM_RPATH ?= $(CDSM_LIBDIR)
+ifneq ($(strip $(CDSM_RPATH)),)
+CDSM_RPATH_FLAG := -Wl,-rpath,$(CDSM_RPATH)
+else
+CDSM_RPATH_FLAG :=
+endif
+CDSM_LIBS := -L$(CDSM_LIBDIR) -lcdsm $(CDSM_RPATH_FLAG) \
+	-lssl -lcrypto -lz -lpthread
 
 PREFIX   ?= /usr/local
 BINDIR   ?= $(PREFIX)/bin

@@ -65,3 +65,28 @@ m4-bash-patch-job:
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Paquet RPM x86_64 : artifact conserve (expire_in: never), et publication
+# dans le registre Generic Packages du projet sur tag.
+rpm-job:
+  stage: test
+  script:
+    - make CDSM_DIR="$LIBDSM_DIR"
+    - CDSM_DIR="$LIBDSM_DIR" sh ci/build_rpm.sh
+    - |
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        for f in rpm/cbash-*.rpm; do
+          curl --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" \
+            "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/cbash/$CI_COMMIT_TAG/$(basename "$f")"
+        done
+      fi
+  artifacts:
+    paths:
+      - rpm/cbash-*.rpm
+    expire_in: never
+  tags:
+    - docker
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG

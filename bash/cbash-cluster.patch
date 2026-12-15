@@ -1,0 +1,149 @@
+--- a/builtins/declare.def
++++ b/builtins/declare.def
+@@ -142,9 +142,9 @@
+ }
+ 
+ #if defined (ARRAY_VARS)
+-#  define DECLARE_OPTS	"+acfgilnprtuxAFGI"
++#  define DECLARE_OPTS	"+acfgilnprtuxAFGC"
+ #else
+-#  define DECLARE_OPTS	"+cfgilnprtuxFGI"
++#  define DECLARE_OPTS	"+cfgilnprtuxFGIC"
+ #endif
+ 
+ static SHELL_VAR *
+@@ -337,6 +337,9 @@
+ 	  *flags |= att_exported;
+ 	  array_needs_making = 1;
+ 	  break;
++	case 'C':
++	  *flags |= att_cluster;
++	  break;
+ #if defined (CASEMOD_ATTRS)
+ #  if defined (CASEMOD_CAPCASE)
+ 	 case 'c':
+@@ -962,6 +965,17 @@
+ 	var = convert_var_to_array (var);
+ #endif /* ARRAY_VARS */
+ 
++      /* cbash: cluster variables are plain scalars only. */
++      if (flags_on & att_cluster)
++	{
++	  if ((flags_on & (att_array|att_assoc|att_nameref|att_integer|att_uppercase|att_lowercase|att_capcase)) ||
++	      array_p (var) || assoc_p (var) || nameref_p (var))
++	    {
++	      builtin_error (_("%s: cluster variables must be plain scalar variables"), name_cell (var));
++	      flags_on &= ~att_cluster;
++	    }
++	}
++
+       /* ksh93 compat: turning on nameref attribute turns off -ilu */
+       if (flags_on & att_nameref)
+ 	VUNSETATTR (var, att_integer|att_uppercase|att_lowercase|att_capcase);
+--- a/builtins/setattr.def
++++ b/builtins/setattr.def
+@@ -455,6 +455,9 @@
+ 
+       if (uppercase_p (var))
+ 	flags[i++] = 'u';
++
++      if (cluster_p (var))
++	flags[i++] = 'C';
+     }
+   else
+     {
+--- a/variables.c
++++ b/variables.c
+@@ -3047,6 +3047,23 @@
+   return entry;
+ }
+ 
++/* Hook installed by the cbash builtin: KIND 1 = set, 2 = unset. VALUE is
++   NULL for unset. */
++static cbash_var_hook_t cbash_var_hook;
++
++void
++cbash_set_var_hook (cbash_var_hook_t fn)
++{
++  cbash_var_hook = fn;
++}
++
++static void
++cbash_notify (int kind, const char *name, const char *value)
++{
++  if (cbash_var_hook)
++    cbash_var_hook (kind, name, value);
++}
++
+ /* Bind a variable NAME to VALUE in the HASH_TABLE TABLE, which may be the
+    temporary environment (but usually is not).  HFLAGS controls how NAME
+    is looked up in TABLE; AFLAGS controls how VALUE is assigned */
+@@ -3214,6 +3231,9 @@
+   if (exported_p (entry))
+     array_needs_making = 1;
+ 
++  if (cluster_p (entry))
++    cbash_notify (CBASH_VAR_SET, name_cell (entry), value_cell (entry));
++
+   return (entry);
+ }
+ 	
+@@ -3369,6 +3389,9 @@
+   if (exported_p (var))
+     array_needs_making = 1;
+ 
++  if (cluster_p (var))
++    cbash_notify (CBASH_VAR_SET, name_cell (var), value_cell (var));
++
+   return (var);
+ }
+ 
+@@ -3792,6 +3815,8 @@
+ 
+   v = var_lookup (name, shell_variables);
+   nv = (v && nameref_p (v)) ? find_variable_nameref (v) : (SHELL_VAR *)NULL;
++  if (v && cluster_p (v) && (nv == 0 || cluster_p (nv) == 0))
++    cbash_notify (CBASH_VAR_UNSET, name, (char *)0);
+   if (nv == &nameref_maxloop_value)
+     {
+       internal_warning (_("%s: maximum nameref depth (%d) exceeded"), name, NAMEREF_MAX);
+--- a/variables.h
++++ b/variables.h
+@@ -117,7 +117,7 @@
+ 
+ #define attmask_user	0x0000fff
+ 
+-#define user_attrs	(att_exported|att_readonly|att_integer|att_local|att_trace|att_uppercase|att_lowercase|att_capcase|att_nameref)
++#define user_attrs	(att_exported|att_readonly|att_integer|att_local|att_trace|att_uppercase|att_lowercase|att_capcase|att_nameref|att_cluster)
+ 
+ /* These define attributes you can set on readonly variables using declare.
+    You're allowed to set the readonly attribute on a readonly variable.
+@@ -135,6 +135,7 @@
+ #define att_special	0x0010000	/* requires special handling */
+ #define att_nofree	0x0020000	/* do not free value on unset */
+ #define att_regenerate	0x0040000	/* regenerate when exported */
++#define att_cluster	0x0400000	/* shared with cbash cluster */
+ 
+ #define	attmask_int	0x00ff000
+ 
+@@ -156,12 +157,20 @@
+ #define lowercase_p(var)	((((var)->attributes) & (att_lowercase)))
+ #define capcase_p(var)		((((var)->attributes) & (att_capcase)))
+ #define nameref_p(var)		((((var)->attributes) & (att_nameref)))
++#define cluster_p(var)		((((var)->attributes) & (att_cluster)))
+ 
+ #define invisible_p(var)	((((var)->attributes) & (att_invisible)))
+ #define non_unsettable_p(var)	((((var)->attributes) & (att_nounset)))
+ #define noassign_p(var)		((((var)->attributes) & (att_noassign)))
+ #define imported_p(var)		((((var)->attributes) & (att_imported)))
+ #define specialvar_p(var)	((((var)->attributes) & (att_special)))
++#define cluster_p(var)		((((var)->attributes) & (att_cluster)))
++
++#define CBASH_VAR_SET 1
++#define CBASH_VAR_UNSET 2
++
++typedef void (*cbash_var_hook_t)(int kind, const char *name, const char *value);
++extern void cbash_set_var_hook (cbash_var_hook_t fn);
+ #define nofree_p(var)		((((var)->attributes) & (att_nofree)))
+ #define regen_p(var)		((((var)->attributes) & (att_regenerate)))
+ 

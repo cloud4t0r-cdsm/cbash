@@ -54,13 +54,15 @@ via `LISTEN_FDS` et ne recrée pas le socket.
 
 ## RPM
 
-`ci/build_rpm.sh` construit `cbash-0.1.0-1.x86_64.rpm` à partir de
-`git archive` et `rpmbuild -bb` avec `packaging/cbash.spec`. Le spec construit
-le shell patché avec `bash/build_patched.sh` et installe `/usr/bin/cbash`,
+`ci/build_portable_rpm.sh` construit `cbash-0.1.0-1.x86_64.rpm` dans un
+conteneur **Debian 11 (glibc 2.31)** avec OpenSSL et zlib statiques, via
+`rpmbuild -bb` et `packaging/cbash.spec` (payload gzip). Le spec construit le
+shell patché avec `bash/build_patched.sh` et installe `/usr/bin/cbash`,
 `/usr/bin/cdsm-agent`, `/usr/lib64/cbash/sharedvars.so`, la complétion et les
 unités. Le job CI `rpm-job` conserve le RPM en artifact (`expire_in: never`)
-et l'uploade en Generic Package sur tag. Le nom est générique (sans `.fcXX`) ;
-le binaire reste lié à l'ABI de l'image de build (glibc/OpenSSL).
+et l'uploade en Generic Package sur tag. Le paquet requiert une glibc ≥ 2.31
+et `libtinfo.so.6` ; pour une base antérieure, installer depuis les sources.
+`ci/build_rpm.sh` reste le build RPM natif Fedora pour usage local.
 
 ## Limites
 

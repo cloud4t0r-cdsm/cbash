@@ -1,4 +1,6 @@
 %global debug_package %{nil}
+%define _binary_payload w6.gzdio
+%{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 
 Name:           cbash
 Version:        0.1.0
@@ -8,7 +10,7 @@ Summary:        Shared bash variables over libcdsm
 License:        GPL-3.0-only
 URL:            https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash
 Source0:        %{name}-%{version}.tar.gz
-BuildRequires:  gcc make bash-devel patch curl git
+BuildRequires:  gcc make patch curl git bison
 Requires:       libcdsm >= 1.0.0
 
 %{!?cdsm_dir:%global cdsm_dir ../libcdsm}
@@ -24,19 +26,22 @@ bash completion.
 %setup -q
 
 %build
-make CDSM_DIR=%{cdsm_dir} CDSM_RPATH=
+make CDSM_DIR=%{cdsm_dir} CDSM_RPATH= build/libcbashvars.a build/cdsm-agent
 # Shell cbash = bash 5.3.15 + patch cbash-cluster, et builtin compilé contre
 # les en-têtes patchés (attribut att_cluster).
 M4_WORKDIR="$PWD/m4-build" JOBS="%{?_smp_build_ncpus}%{!?_smp_build_ncpus:4}" \
     sh bash/build_patched.sh
 
 %install
-make install DESTDIR=%{buildroot} PREFIX=/usr LIBDIR=%{_libdir} \
-     DATADIR=%{_datadir} CDSM_DIR=%{cdsm_dir} CDSM_RPATH=
-make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
+install -D -m 0755 build/cdsm-agent %{buildroot}%{_bindir}/cdsm-agent
 install -D -m 0755 m4-build/build/bash %{buildroot}%{_bindir}/cbash
 install -D -m 0755 m4-build/sharedvars-bash53.so \
     %{buildroot}%{_libdir}/cbash/sharedvars.so
+install -D -m 0644 packaging/cbash-completion.bash \
+    %{buildroot}%{_datadir}/bash-completion/completions/cbash
+install -D -m 0644 packaging/cbash.env.example \
+    %{buildroot}%{_datadir}/cbash/cbash.env.example
+make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
 
 %files
 %license LICENSE

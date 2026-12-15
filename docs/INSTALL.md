@@ -30,11 +30,13 @@ sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
 > Les paquets de test ne sont pas signés GPG ; `dnf --nogpgcheck` peut être
 > nécessaire.
 >
-> Les noms sont génériques (sans `.fcXX`), mais les binaires sont compilés dans
-> l'image CI Fedora 44 : les dépendances ELF/ABI (glibc, OpenSSL de l'image —
-> `libssl.so.3`/`libcrypto.so.3` en CI, `.so.4` sur Fedora 45 local — et zlib)
-> doivent être présentes sur la cible. Pour une autre distribution, reconstruire
-> depuis les sources dans un environnement compatible.
+> Les paquets CI sont **portables** : construits dans une base **Debian 11
+> (glibc 2.31)** avec **OpenSSL et zlib liés statiquement**. Ils ne dépendent
+> pas de `libssl.so.X`/`libcrypto.so.X` ni de `libz.so.1` ; il faut une glibc
+> ≥ **2.31** (Debian 11+, Ubuntu 22.04+, RHEL/Rocky 9+, Fedora récent) et
+> `libtinfo.so.6` pour `cbash`. Pour une glibc antérieure (RHEL/Rocky 8,
+> Debian 10…) ou une libc non-glibc, **installer depuis les sources** dans
+> l'environnement cible (section 4).
 
 ### Configuration de l'agent (systemd)
 

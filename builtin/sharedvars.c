@@ -1,13 +1,19 @@
-/* sharedvars.so — builtin bash chargeable pour cbash (M0).
+/* sharedvars.so — builtin du shell patché cbash.
  *
- * Commandes :
- *   shared_export NAME=VALUE   écrit dans l'agent et crée la variable locale
- *                              (attribut exporté)
- *   shared_sync                relit la table de l'agent et applique les
- *                              variables non supprimées
+ * Le shell cbash charge automatiquement ce module ; les affectations des
+ * variables marquées `declare -C` et les `unset` sont propagées à l'agent,
+ * et la table distante est resynchronisée automatiquement avant chaque
+ * commande/prompt. Aucune commande de synchronisation ou de lecture n'est
+ * exposée à l'utilisateur.
  *
- * Le socket de l'agent est lu dans CBASH_SOCKET (mode développement ; le
- * service systemd fournira le chemin en production).
+ * Commandes d'administration :
+ *   shared_export NAME=VALUE   écrit dans l'agent et marque la variable locale
+ *                              cluster + exportée
+ *   shared_unset NAME          écrit une tombe LWW et retire la variable locale
+ *   shared_status              compteurs/état de l'agent
+ *   shared_list                variables non supprimées de l'agent
+ *
+ * Le socket de l'agent est lu dans CBASH_SOCKET.
  */
 #include "config.h"   /* en-tête bash : définit _GNU_SOURCE avant les libc */
 #include <stdint.h>
@@ -25,6 +31,21 @@
 #include "shell.h"
 #include "variables.h"
 #include "builtins/common.h"
+
+/* En-têtes bash 5.3.15 non patchés (build RPM/Makefile) : ce module est
+   destiné exclusivement au shell cbash patché, qui exporte ces symboles et
+   utilise l'attribut att_cluster. */
+#ifndef CBASH_CLUSTER_ATTR
+#  define CBASH_CLUSTER_ATTR 1
+#  define att_cluster 0x0400000
+#  define cluster_p(var) (((var)->attributes) & att_cluster)
+#  define CBASH_VAR_SET 1
+#  define CBASH_VAR_UNSET 2
+typedef void (*cbash_var_hook_t)(int kind, const char *name, const char *value);
+typedef void (*cbash_prompt_hook_t)(void);
+extern void cbash_set_var_hook(cbash_var_hook_t fn);
+extern void cbash_set_prompt_hook(cbash_prompt_hook_t fn);
+#endif
 
 static const char *agent_socket(void) {
     const char *p = getenv("CBASH_SOCKET");
@@ -135,43 +156,6 @@ int shared_export_builtin(WORD_LIST *list) {
     maybe_make_export_env();
     cbash_rpc_close(fd);
     return rc;
-}
-
-int shared_get_builtin(WORD_LIST *list) {
-    if (!list || list->next || !list->word->word) {
-        builtin_error("usage: shared_get NAME");
-        return EXECUTION_FAILURE;
-    }
-    const char *sock = agent_socket();
-    if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
-        return EXECUTION_FAILURE;
-    }
-    int fd = cbash_rpc_connect(sock);
-    if (fd < 0) {
-        builtin_error("connexion a l'agent impossible sur %s", sock);
-        return EXECUTION_FAILURE;
-    }
-    int deleted = 0;
-    uint64_t version = 0;
-    unsigned char *value = NULL;
-    size_t vlen = 0;
-    int st = cbash_rpc_get(fd, list->word->word, &deleted, &version, &value, &vlen);
-    cbash_rpc_close(fd);
-    if (st != 0) {
-        builtin_error("shared_get %s: %s", list->word->word, cbash_vars_strerror(st));
-        return EXECUTION_FAILURE;
-    }
-    if (deleted) {
-        builtin_error("shared_get %s: variable supprimee (version %llu)",
-                      list->word->word, (unsigned long long)version);
-        free(value);
-        return EXECUTION_FAILURE;
-    }
-    if (vlen) fwrite(value, 1, vlen, stdout);
-    fputc('\n', stdout);
-    free(value);
-    return EXECUTION_SUCCESS;
 }
 
 int shared_unset_builtin(WORD_LIST *list) {
@@ -294,7 +278,7 @@ static int do_sync(int quiet) {
     uint32_t budget = 0;
     int st = cbash_rpc_status(fd, NULL, NULL, &budget);
     if (st != 0) {
-        if (!quiet) builtin_error("shared_sync: statut agent: %s", cbash_vars_strerror(st));
+        if (!quiet) builtin_error("sync cbash: statut agent: %s", cbash_vars_strerror(st));
         cbash_rpc_close(fd);
         return EXECUTION_FAILURE;
     }
@@ -303,7 +287,7 @@ static int do_sync(int quiet) {
     st = cbash_rpc_list(fd, &wire, &wlen);
     cbash_rpc_close(fd);
     if (st != 0) {
-        if (!quiet) builtin_error("shared_sync: liste agent: %s", cbash_vars_strerror(st));
+        if (!quiet) builtin_error("sync cbash: liste agent: %s", cbash_vars_strerror(st));
         free(wire);
         return EXECUTION_FAILURE;
     }
@@ -311,7 +295,7 @@ static int do_sync(int quiet) {
     st = cbash_vars_deserialize(wire, wlen, budget, &remote);
     free(wire);
     if (st != 0) {
-        if (!quiet) builtin_error("shared_sync: table invalide: %s", cbash_vars_strerror(st));
+        if (!quiet) builtin_error("sync cbash: table invalide: %s", cbash_vars_strerror(st));
         return EXECUTION_FAILURE;
     }
 
@@ -320,7 +304,13 @@ static int do_sync(int quiet) {
     for (size_t i = 0; i < cbash_vars_count(remote); i++) {
         cbash_vars_entry_view_t e;
         if (cbash_vars_at(remote, i, &e) != 0) continue;
-        if (e.deleted) continue;   /* M0 : pas de désabonnement local */
+        if (e.deleted) {
+            /* Tombe distante : retirer la copie locale si elle est cluster. */
+            SHELL_VAR *v = find_variable(e.name);
+            if (v && cluster_p(v) && unbind_variable(e.name) != 0)
+                rc = EXECUTION_FAILURE;
+            continue;
+        }
         if (e.value_len > 0) {
             char *val = malloc(e.value_len + 1);
             if (!val) { rc = EXECUTION_FAILURE; continue; }
@@ -338,17 +328,9 @@ static int do_sync(int quiet) {
     return rc;
 }
 
-int shared_sync_builtin(WORD_LIST *list) {
-    if (list) {
-        builtin_error("usage: shared_sync");
-        return EXECUTION_FAILURE;
-    }
-    return do_sync(0);
-}
-
 static char *shared_export_doc[] = {
-    "Ecrit NAME=VALUE dans l'agent cbash et cree la variable shell locale",
-    "avec l'attribut exporte.",
+    "Ecrit NAME=VALUE dans l'agent cbash et marque la variable locale",
+    "cluster (-C) et exportee (-x).",
     NULL
 };
 struct builtin shared_export_struct = {
@@ -358,28 +340,6 @@ struct builtin shared_export_struct = {
     shared_export_doc,
     "shared_export NAME=VALUE ...",
     NULL
-};
-
-static char *shared_sync_doc[] = {
-    "Relit la table de l'agent cbash et applique les variables non supprimees.",
-    NULL
-};
-struct builtin shared_sync_struct = {
-    "shared_sync",
-    shared_sync_builtin,
-    BUILTIN_ENABLED,
-    shared_sync_doc,
-    "shared_sync",
-    NULL
-};
-
-static char *shared_get_doc[] = {
-    "Affiche la valeur partagee NAME sur la sortie standard.",
-    NULL
-};
-struct builtin shared_get_struct = {
-    "shared_get", shared_get_builtin, BUILTIN_ENABLED,
-    shared_get_doc, "shared_get NAME", NULL
 };
 
 static char *shared_unset_doc[] = {

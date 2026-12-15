@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """test_transport.py — M1 : deux agents cbash reliés par libcdsm (loopback).
 
-Vérifie : fusion LWW de clés concurrentes, convergence des tables, tombstone,
-et un aller-retour builtin (shared_export -> shared_sync distant).
+Vérifie : fusion LWW de clés concurrentes, convergence des tables, tombstone
+et reprise après SIGKILL. Les interactions shell passent par cbash (check-m4).
 """
 import os
 import secrets
@@ -65,22 +65,11 @@ def wait_both(sock_a, sock_b, pred, label, timeout=25.0):
     return False
 
 
-def run_builtin(builtin, sock, code):
-    script = (f"enable -f '{builtin}' shared_export; "
-              f"enable -f '{builtin}' shared_sync; {code}")
-    env = dict(os.environ)
-    env["CBASH_SOCKET"] = sock
-    r = subprocess.run(["bash", "--noprofile", "--norc", "-c", script],
-                       env=env, capture_output=True, text=True, timeout=10)
-    return r.returncode, r.stdout, r.stderr
-
-
 def main():
-    if len(sys.argv) != 3:
-        print("usage: test_transport.py AGENT BUILTIN")
+    if len(sys.argv) != 2:
+        print("usage: test_transport.py AGENT")
         return 2
     agent = os.path.abspath(sys.argv[1])
-    builtin = os.path.abspath(sys.argv[2])
 
     token = secrets.token_hex(16)
     cidr = "127.99.0.0/30"
@@ -178,21 +167,6 @@ def main():
             ck(ea.get("RKEY", (0, 0, None))[2] == b"apres-restart", "A voit RKEY")
             ck("BKEY" in eb and eb["BKEY"][2] == b"deux", "B a recharge BKEY")
             ck("AKEY" in eb and (eb["AKEY"][0] & 1), "B a recharge la tombe AKEY")
-
-        # Aller-retour builtin : export sur A, sync sur B.
-        rc, out, err = run_builtin(builtin, sock_a, "shared_export ZED=omega; printf '%s' \"$ZED\"")
-        ck(rc == 0 and out == "omega", "builtin shared_export sur A")
-        deadline = time.time() + 20.0
-        seen = False
-        last_out = ""
-        while time.time() < deadline:
-            rc, out, err = run_builtin(builtin, sock_b, "shared_sync; printf '%s' \"$ZED\"")
-            last_out = out
-            if rc == 0 and out == "omega":
-                seen = True
-                break
-            time.sleep(0.5)
-        ck(seen, f"builtin shared_sync sur B (dernier='{last_out}')")
 
         for p, log in procs:
             if not log.closed:

@@ -1,10 +1,10 @@
 #!/bin/bash
 # test_socket_activation.sh — cdsm-agent recoit sa socket de systemd (LISTEN_FDS).
+# Le RPC est teste directement en Python (pas de bash standard).
 # shellcheck disable=SC2016,SC2329
 set -u
 
 AGENT=${1:?chemin cdsm-agent}
-BUILTIN=${2:?chemin sharedvars.so}
 TMP=$(mktemp -d /tmp/cbash-sa.XXXXXX)
 SOCK="$TMP/agent.sock"
 LOG="$TMP/act.log"
@@ -48,8 +48,46 @@ if [ ! -S "$SOCK" ]; then
 fi
 sleep 0.3
 
-out=$(CBASH_SOCKET="$SOCK" bash --noprofile --norc -c \
-    "enable -f '$BUILTIN' shared_export; enable -f '$BUILTIN' shared_get; shared_export SYS=ok; shared_get SYS") || true
+out=$(python3 - "$SOCK" <<'PY'
+import socket, struct, sys
+
+sock_path = sys.argv[1]
+HDR = struct.Struct("<IHHI")
+MAGIC, VERSION = 0x31425243, 1
+PING, SET, GET = 1, 2, 4
+
+def recv_exact(s, n):
+    buf = b""
+    while len(buf) < n:
+        b = s.recv(n - len(buf))
+        if not b:
+            raise RuntimeError("ferme")
+        buf += b
+    return buf
+
+def call(s, typ, payload=b""):
+    s.sendall(HDR.pack(MAGIC, VERSION, typ, len(payload)) + payload)
+    magic, ver, rtype, length = HDR.unpack(recv_exact(s, 12))
+    body = recv_exact(s, length)
+    st = struct.unpack("<i", body[:4])[0]
+    if (magic, ver, rtype) != (MAGIC, VERSION, typ) or st != 0:
+        raise RuntimeError(f"rpc type={typ} st={st}")
+    return body[4:]
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(sock_path)
+call(s, PING)
+name = b"SYS"
+assert call(s, SET, struct.pack("<H", len(name)) + name +
+            struct.pack("<I", 2) + b"ok")
+body = call(s, GET, struct.pack("<H", len(name)) + name)
+assert body[0] == 0
+vlen = struct.unpack_from("<I", body, 12)[0]
+assert body[20:20 + vlen] == b"ok"
+s.close()
+print("ok")
+PY
+) || true
 ck "$( [ "$out" = "ok" ] && echo 0 || echo 1 )" "agent active par socket systemd sert le RPC"
 grep -q 'socket active par systemd' "$LOG" || ck 1 "log d'activation systemd"
 grep -q 'group=' "$LOG" || ck 1 "log de demarrage"

@@ -1,19 +1,24 @@
 # packaging — service systemd et paquet
 
-Jalon M3. L'agent M2 sait déjà recevoir une socket de systemd
-(`LISTEN_FDS`/`LISTEN_PID`, fd 3) et lit ses options réseau dans
-l'environnement (`CBASH_TOKEN`, `CBASH_CIDR`, `CBASH_PORT`, `CBASH_BUDGET`,
-`CBASH_GROUP`) quand elles ne sont pas passées en ligne de commande.
+Jalon M3/M4. L'agent recoit sa socket de systemd (`LISTEN_FDS`/`LISTEN_PID`,
+fd 3) et lit ses options réseau dans l'environnement (`CBASH_TOKEN`,
+`CBASH_CIDR`, `CBASH_PORT`, `CBASH_BUDGET`, `CBASH_GROUP`) quand elles ne sont
+pas passées en ligne de commande. Le paquet `cbash` installe le shell patché
+`cbash`, l'agent, `sharedvars.so` (compilé contre les en-têtes patchés), la
+complétion et les unités systemd.
 
 ## Installation via Makefile (staging)
 
 ```sh
 make install DESTDIR=/tmp/stage PREFIX=/usr/local
+make install-cbash DESTDIR=/tmp/stage PREFIX=/usr/local \
+     M4_CBASH="$M4_CBASH" M4_SHAREDVARS="$M4_SHAREDVARS"
 make install-systemd DESTDIR=/tmp/stage
 ```
 
-Pose l'agent, le builtin, `cbash.bash` (builtins + `PROMPT_COMMAND=shared_sync`),
-la complétion bash et les unités systemd.
+Pose l'agent, le builtin, le shell `cbash`, l'exemple d'environnement, la
+complétion bash et les unités systemd. Aucun helper de chargement dans un bash
+standard n'est fourni.
 
 ## Installation manuelle (Fedora)
 
@@ -47,6 +52,15 @@ Le socket est créé par systemd dans `/run/cbash/moncluster.sock`
 (`0660 root:cdsm`). Le premier client réveille l'agent ; l'agent reçoit le fd
 via `LISTEN_FDS` et ne recrée pas le socket.
 
+## RPM
+
+`ci/build_rpm.sh` construit `cbash-0.1.0-1.fc<dist>.x86_64.rpm` à partir de
+`git archive` et `rpmbuild -bb` avec `packaging/cbash.spec`. Le spec construit
+le shell patché avec `bash/build_patched.sh` et installe `/usr/bin/cbash`,
+`/usr/bin/cdsm-agent`, `/usr/lib64/cbash/sharedvars.so`, la complétion et les
+unités. Le job CI `rpm-job` conserve le RPM en artifact (`expire_in: never`)
+et l'uploade en Generic Package sur tag.
+
 ## Limites
 
 - Le compte `cdsm-agent` doit avoir accès aux segments POSIX `/dev/shm` et
@@ -60,3 +74,5 @@ via `LISTEN_FDS` et ne recrée pas le socket.
   `setpriv` et avec un second compte local réel (uid 1002, gid du groupe
   autorisé) : accepté ; uid hors groupe : refusé. Le scénario complet
   systemd + deux comptes membres de `cdsm` reste à rejouer sur la cible.
+- Le build RPM du shell cbash reconstruit bash depuis Savannah/GNU (réseau
+  requis dans le job CI, comme pour le job M4).

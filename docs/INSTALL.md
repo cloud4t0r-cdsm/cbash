@@ -1,14 +1,24 @@
 # Installation et utilisation de cbash
 
+cbash est un shell basé sur GNU bash 5.3.15 patché : les variables déclarées
+comme variables de cluster (`declare -C`) sont partagées automatiquement avec
+l'agent `cdsm-agent`, localement et entre machines. Il n'y a **pas** d'usage du
+cluster depuis un bash standard, et **aucune** commande `shared_sync` ou
+`shared_get` n'est proposée : la synchronisation et la lecture sont
+automatiques.
+
 ## 1. Paquets RPM (x86_64)
 
-Le pipeline produit deux RPM dans les artifacts (`expire_in: never`) :
+Le pipeline GitLab produit deux RPM dans les artifacts (`expire_in: never`) du
+job `rpm-job` :
 
 - `libcdsm-1.0.0-1.fc<dist>.x86_64.rpm` (projet `cdsm/libcdsm`) ;
-- `cbash-0.1.0-1.fc<dist>.x86_64.rpm` (projet `cdsm/cbash`).
+- `cbash-0.1.0-1.fc<dist>.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
+  shell `cbash`, l'agent `cdsm-agent`, le builtin `sharedvars.so`, la
+  complétion et les unités systemd.
 
-Sur un tag, ils sont aussi publiés dans le registre **Generic Packages** du
-projet (rubrique *Deploy > Package Registry* de GitLab). Télécharger les deux
+Sur un tag, les paquets sont aussi publiés dans le registre **Generic
+Packages** du projet (*Deploy > Package Registry*). Télécharger les deux
 paquets puis :
 
 ```sh
@@ -22,14 +32,11 @@ sudo dnf install ./libcdsm-1.0.0-1.fc44.x86_64.rpm \
 
 ### Configuration de l'agent (systemd)
 
-Le RPM installe `cdsm-agent`, `sharedvars.so`, le helper `cbash.bash`, la
-complétion et les unités `cbash-agent@.socket/.service`.
-
 ```sh
 # groupe autorisé + compte de service (une fois)
 sudo groupadd --system cdsm 2>/dev/null || true
-sudo useradd --system --gid cdsm --home-dir /var/lib/cbash --shell /usr/sbin/nologin \
-     cdsm-agent 2>/dev/null || true
+sudo useradd --system --gid cdsm --home-dir /var/lib/cbash-agent \
+     --shell /usr/sbin/nologin cdsm-agent 2>/dev/null || true
 
 # configuration protégée du cluster
 sudo install -d -m 0750 -o root -g cdsm /etc/cbash
@@ -50,41 +57,92 @@ sudo usermod -aG cdsm bob
 Le socket est `/run/cbash/moncluster.sock` (`0660 root:cdsm`). Tous les membres
 du groupe `cdsm` partagent les variables de ce cluster.
 
-### Chargement dans bash
+### Lancer cbash
+
+Indiquer le socket de l'agent (par exemple dans `~/.bashrc`) :
 
 ```bash
-# ~/.bashrc
 export CBASH_SOCKET=/run/cbash/moncluster.sock
-source /usr/share/cbash/cbash.bash
+exec cbash
 ```
 
-Le helper charge les builtins `shared_export`, `shared_sync`, `shared_get`,
-`shared_unset`, `shared_status`, `shared_list` et ajoute `shared_sync` à
-`PROMPT_COMMAND` (s'il n'y est pas déjà).
+Au démarrage, `cbash` charge automatiquement
+`/usr/lib64/cbash/sharedvars.so` (ou `/usr/lib/cbash/sharedvars.so`) et active
+les hooks de synchronisation. Aucun `source`, `enable -f` ni `PROMPT_COMMAND`
+n'est à configurer.
 
-### Rôle des commandes
+## 2. Commandes et sémantique
 
-| Commande | Rôle |
-|---|---|
-| `shared_export NAME=VALUE ...` | Écrit dans l'agent (SET), crée/met à jour la variable shell locale (attribut exporté + cluster). |
-| `shared_sync` | Relit toute la table de l'agent et applique les variables non supprimées dans le shell courant (met aussi à jour leurs attributs exporté/cluster). |
-| `shared_get NAME` | **Affiche sur stdout la valeur courante de l'agent** pour `NAME`, sans modifier le shell local. Renvoie une erreur si la variable est absente ou supprimée (tombe). |
-| `shared_list` | Affiche `NAME=VALUE` pour toutes les entrées non supprimées de l'agent. |
-| `shared_unset NAME` | Écrit une tombe LWW dans l'agent (DEL) et retire la variable locale. |
-| `shared_status` | Affiche `max_seen`, le nombre d'entrées et le budget de l'agent. |
+| Opération | Commande | Effet |
+|---|---|---|
+| Déclarer/partager | `declare -C FOO=bar` | Crée la variable locale marquée `C` et l'écrit dans l'agent. |
+| Mettre à jour | `FOO=baz` | L'affectation est propagée immédiatement à l'agent. |
+| Supprimer | `unset FOO` | Écrit une tombe LWW dans l'agent et retire la variable locale. |
+| Partager + exporter | `declare -Cx FOO=bar` | Variable cluster et exportée dans l'environnement des processus enfants. |
+| Quitter le cluster | `declare +C FOO` | Retire l'attribut cluster : les affectations suivantes restent locales. |
+| Voir la table | `shared_list` | Affiche `NAME=VALUE` des variables non supprimées de l'agent. |
+| État de l'agent | `shared_status` | Affiche `max_seen`, le nombre d'entrées et le budget. |
+| Raccourci export+cluster | `shared_export FOO=bar` | Écrit dans l'agent et marque la variable locale `C` et `x`. |
+| Suppression explicite | `shared_unset FOO` | Écrit une tombe et retire la variable locale (équivalent administrable de `unset`). |
 
-Différence importante : `echo "$FOO"` lit la **copie locale** du shell (qui peut
-être en retard), `shared_get FOO` interroge l'**agent** (source de vérité du
-cluster sur cette machine), et `shared_sync` recopie l'état de l'agent dans
-toutes les variables locales. Exemple d'usage script :
+### Synchronisation automatique
+
+- **Shell interactif** : la table de l'agent est relue avant chaque invite
+  (hook interne, sans `PROMPT_COMMAND`). Les variables distantes apparaissent
+  et les tombes distantes retirent les variables locales entre deux commandes.
+- **Scripts et `cbash -c`** : la table est relue avant la première commande et
+  avant chaque commande de haut niveau d'un script. Une variable récupérée
+  ainsi porte l'attribut `C` ; ses affectations ultérieures sont propagées.
+- **Pendant une commande longue** : la synchronisation a lieu avant la commande
+  suivante, pas en arrière-plan au milieu de son exécution.
+- **Conflits** : chaque écriture reçoit un couple Lamport `(version, origine)` ;
+  en cas d'écritures concurrentes sur la même clé, le gagnant LWW est
+  déterministe et identique sur tous les nœuds.
+
+`declare -C` n'est valable que pour des variables scalaires : les tableaux,
+tableaux associatifs, namerefs et attributs de casse/integer sont refusés.
+`declare -C` seul n'exporte pas dans l'environnement ; combiner avec `-x`
+(`declare -Cx`) pour exporter.
+
+## 3. Exemples
+
+Agent local de test :
+
+```sh
+./build/cdsm-agent --socket /tmp/cbash.sock &
+export CBASH_SOCKET=/tmp/cbash.sock
+cbash
+```
+
+Dans cbash :
 
 ```bash
-if value=$(shared_get FOO); then
-    echo "FOO=$value"
-fi
+declare -C FOO=bar
+echo "$FOO"                 # bar
+shared_list                 # FOO=bar
+shared_status               # max_seen=... count=... budget=...
 ```
 
-## 2. Installation depuis les sources
+Un second cbash sur le même agent (ou une autre machine du cluster) :
+
+```bash
+cbash
+echo "$FOO"                 # bar : synchronisé automatiquement
+FOO=baz
+unset BAR
+```
+
+Dans le premier cbash, la valeur est mise à jour automatiquement avant la
+commande suivante ; un `unset` distant retire la variable locale.
+
+### Multi-machines
+
+Sur chaque machine, lancer un agent avec le **même token, CIDR et port** (via
+`/etc/cbash/<cluster>.env` et `systemctl enable --now cbash-agent@<cluster>.socket`).
+Les agents synchronisent leurs tables par LWW ; `cbash` applique les valeurs
+distantes automatiquement.
+
+## 4. Installation depuis les sources
 
 ### libcdsm
 
@@ -99,113 +157,61 @@ sudo ldconfig
 
 Voir `libcdsm/INSTALL.md` pour les prérequis et le RPM.
 
-### cbash
+### cbash (shell patché + agent)
+
+Prérequis (Fedora) : `gcc make bash-devel patch curl git` (et les dépendances
+de libcdsm).
 
 ```sh
 git clone https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash.git
 cd cbash
-make CDSM_DIR=../libcdsm             # libcdsm construit dans ../libcdsm/build
-make check-all
+make CDSM_DIR=../libcdsm             # agent + libcbashvars + builtin
+
+# Shell cbash = bash 5.3.15 + patchs GNU 001..015 + patch cbash-cluster
+sh bash/build_patched.sh             # -> /tmp/cbash-m4/paths.env
+. /tmp/cbash-m4/paths.env
+make CDSM_DIR=../libcdsm check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
 
 sudo make install CDSM_DIR=../libcdsm PREFIX=/usr LIBDIR=/usr/lib64
+sudo make install-cbash M4_CBASH="$M4_CBASH" M4_SHAREDVARS="$M4_SHAREDVARS" \
+     PREFIX=/usr LIBDIR=/usr/lib64
 sudo make install-systemd SYSTEMD_UNIT_DIR=/usr/lib/systemd/system
+sudo ldconfig
 ```
 
-En dev sans systemd :
+`build_patched.sh` clone le tag Savannah `bash-5.3` (avec repli tarball GNU si
+Savannah est indisponible), applique les patchs officiels GNU
+`bash53-001..015` puis `bash/cbash-cluster.patch`, compile bash et le builtin
+`sharedvars.so` contre les en-têtes patchés.
+
+En dev sans installation :
 
 ```sh
 ./build/cdsm-agent --socket /tmp/cbash.sock &
 export CBASH_SOCKET=/tmp/cbash.sock
+. /tmp/cbash-m4/paths.env
+export CBASH_BUILTIN="$M4_SHAREDVARS"   # en dev (sinon chemins installés)
+"$M4_CBASH" --noprofile --norc
 ```
 
-### Shell bash patché M4 (`cbash --version`)
-
-Le shell patché (`declare -C`, hook de prompt) se construit à part depuis
-Savannah :
+Pour le shell de dev, l'auto-chargement utilise d'abord `$CBASH_BUILTIN`
+(chemin du `.so`), puis les chemins installés. Vérification :
 
 ```sh
-make                                  # libcbashvars.a
-sh bash/build_patched.sh              # -> /tmp/cbash-m4/paths.env
-. /tmp/cbash-m4/paths.env
 "$M4_CBASH" --version
 # GNU bash, version 5.3.15(1)-release (...)
 # cbash 0.1.0@cloud4t0r
 ```
 
-## 3. Exemples d'utilisation (bash standard + builtin)
-
-Agent local de test :
-
-```sh
-./build/cdsm-agent --socket /tmp/cbash.sock &
-export CBASH_SOCKET=/tmp/cbash.sock
-```
-
-Shell A :
-
-```bash
-source /usr/share/cbash/cbash.bash   # ou enable -f ... pour chaque builtin
-
-shared_export FOO=bar
-echo "$FOO"                          # bar
-env | grep '^FOO='                   # FOO=bar (attribut exporté)
-shared_get FOO                       # bar
-shared_list                          # FOO=bar
-shared_status                        # max_seen=... count=... budget=...
-```
-
-Shell B (même agent) :
-
-```bash
-shared_sync
-echo "$FOO"                          # bar
-```
-
-Mise à jour / suppression :
-
-```bash
-shared_export FOO=baz                # met à jour l'agent et le shell
-shared_unset FOO                     # tombe LWW + unset local
-shared_get FOO                       # erreur : variable supprimée
-```
-
-### Multi-machines
-
-Sur chaque machine, lancer un agent avec le **même token, CIDR et port** (via
-`/etc/cbash/<cluster>.env` et `systemctl enable --now cbash-agent@<cluster>.socket`).
-Les agents synchronisent leurs tables par LWW ; `shared_sync` (ou le prompt)
-applique les valeurs distantes dans chaque shell.
-
-## 4. Exemples avec le shell patché M4
-
-```bash
-. /tmp/cbash-m4/paths.env
-export CBASH_SOCKET=/tmp/cbash.sock
-"$M4_CBASH" --version
-"$M4_CBASH" --noprofile --norc
-```
-
-Dans ce shell, charger le builtin :
-
-```bash
-enable -f /tmp/cbash-m4/sharedvars-bash53.so shared_export
-declare -C FOO=bar          # variable partagée (attribut C)
-FOO=baz                     # SET automatique vers l'agent
-shared_get FOO              # baz
-declare -Cx EXPORTED=1      # partagée + exportée vers l'environnement
-env | grep '^EXPORTED='     # EXPORTED=1
-declare +C FOO              # retire l'attribut cluster
-unset FOO                   # UNSET propagé
-```
-
-Le hook de prompt synchronise les valeurs distantes avant chaque invite, sans
-`PROMPT_COMMAND`. `declare -C -a ARR=(...)` est refusé (scalaires uniquement).
-
 ## 5. Dépannage
 
-- `CBASH_SOCKET non defini` : exporter `CBASH_SOCKET` ou configurer le helper.
+- `CBASH_SOCKET non defini` : exporter `CBASH_SOCKET` avant de lancer `cbash`.
 - Connexion refusée : vérifier que l'utilisateur est membre du groupe `cdsm`
   et que `systemctl status cbash-agent@<cluster>.socket` est actif.
-- `shared_sync` ne voit pas une valeur : vérifier que les agents ont le même
-  token/CIDR/port et que le budget est identique sur tous les nœuds.
+- Variable non mise à jour : vérifier que l'agent est joignable, que les
+  agents ont le même token/CIDR/port et que le budget est identique sur tous
+  les nœuds. La synchronisation a lieu avant chaque commande/prompt, pas
+  pendant une commande déjà en cours.
+- `shared_sync` ou `shared_get` : ces commandes n'existent pas dans cbash ;
+  utiliser directement la variable (`$FOO`) ou `shared_list`/`shared_status`.
 - Paquets RPM : `dnf --nogpgcheck install ./libcdsm-*.rpm ./cbash-*.rpm`.

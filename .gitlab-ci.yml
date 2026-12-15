@@ -44,7 +44,6 @@ integration-job:
   stage: test
   script:
     - make CDSM_DIR="$LIBDSM_DIR" check-agent
-    - make CDSM_DIR="$LIBDSM_DIR" check-builtin
     - make CDSM_DIR="$LIBDSM_DIR" check-socket
     - make CDSM_DIR="$LIBDSM_DIR" check-transport
   tags:

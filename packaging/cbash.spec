@@ -7,34 +7,42 @@ Summary:        Shared bash variables over libcdsm
 License:        GPL-3.0-only
 URL:            https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash
 Source0:        %{name}-%{version}.tar.gz
-BuildRequires:  gcc make bash-devel
+BuildRequires:  gcc make bash-devel patch curl git
 Requires:       libcdsm >= 1.0.0
 
 %{!?cdsm_dir:%global cdsm_dir ../libcdsm}
 
 %description
-cbash synchronizes shell variables between bash sessions and machines through
-cdsm-agent (libcdsm transport) with per-key LWW merge. It provides the local
-agent, the loadable bash builtin sharedvars.so, an activation helper and a
-bash completion file.
+cbash provides a patched bash shell (cbash) whose declared cluster variables
+are synchronized automatically between cbash sessions and machines through
+cdsm-agent (libcdsm transport) with per-key LWW merge. It also provides the
+local agent, its auto-loaded sharedvars.so builtin, systemd socket units and
+bash completion.
 
 %prep
 %setup -q
 
 %build
 make CDSM_DIR=%{cdsm_dir} CDSM_RPATH=
+# Shell cbash = bash 5.3.15 + patch cbash-cluster, et builtin compilé contre
+# les en-têtes patchés (attribut att_cluster).
+M4_WORKDIR="$PWD/m4-build" JOBS="%{?_smp_build_ncpus}%{!?_smp_build_ncpus:4}" \
+    sh bash/build_patched.sh
 
 %install
 make install DESTDIR=%{buildroot} PREFIX=/usr LIBDIR=%{_libdir} \
      DATADIR=%{_datadir} CDSM_DIR=%{cdsm_dir} CDSM_RPATH=
 make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
+install -D -m 0755 m4-build/build/bash %{buildroot}%{_bindir}/cbash
+install -D -m 0755 m4-build/sharedvars-bash53.so \
+    %{buildroot}%{_libdir}/cbash/sharedvars.so
 
 %files
 %license LICENSE
 %doc README.md docs/INSTALL.md docs/M4_PLAN.md
+%{_bindir}/cbash
 %{_bindir}/cdsm-agent
 %{_libdir}/cbash/sharedvars.so
-%{_datadir}/cbash/cbash.bash
 %{_datadir}/cbash/cbash.env.example
 %{_datadir}/bash-completion/completions/cbash
 %{_unitdir}/cbash-agent@.service

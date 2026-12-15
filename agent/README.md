@@ -36,7 +36,6 @@ le socket RPC (`CDSM_AGENT_SYNC_TIMEOUT_MS`, défaut 5000 ms, borné à 60 s).
 Cela évite qu'une écriture post-redémarrage parte avec `max_seen=0` et perde
 au merge. Un cluster vide ou injoignable n'est pas bloqué au-delà du timeout.
 
-Limites M0/M2 assumées : un seul client traité à la fois (connexion courte ou
-client unique), pas encore de `SUBSCRIBE`/`NOTIFY` (le builtin fait du pull
-via `shared_sync`/`PROMPT_COMMAND`), pas encore de socket activation systemd
-(agent explicite `--socket`, packaging M3).
+Limites v1 assumées : un seul client traité à la fois (connexion courte ou
+client unique), pas de `SUBSCRIBE`/`NOTIFY` (le shell `cbash` resynchronise
+automatiquement avant chaque prompt/commande), pas de GC des tombes.

@@ -31,8 +31,8 @@ DATADIR  ?= $(PREFIX)/share
 SYSTEMD_UNIT_DIR ?= /etc/systemd/system
 DESTDIR  ?=
 
-.PHONY: all check check-all check-m4 check-asan check-agent check-builtin check-transport check-socket \
-	install install-systemd clean
+.PHONY: all check check-all check-m4 check-asan check-agent check-transport check-socket \
+	install install-cbash install-systemd clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
 
@@ -68,14 +68,11 @@ $(BUILTIN): builtin/sharedvars.c $(LIB) include/cbash_client.h include/cbash_rpc
 check-agent: $(AGENT) tests/test_agent.py
 	python3 tests/test_agent.py ./$(AGENT)
 
-check-builtin: $(AGENT) $(BUILTIN) tests/test_builtin.sh
-	bash tests/test_builtin.sh ./$(AGENT) $(abspath $(BUILTIN))
+check-transport: $(AGENT) tests/test_transport.py tests/test_agent.py
+	python3 tests/test_transport.py ./$(AGENT)
 
-check-transport: $(AGENT) $(BUILTIN) tests/test_transport.py tests/test_agent.py
-	python3 tests/test_transport.py ./$(AGENT) $(abspath $(BUILTIN))
-
-check-socket: $(AGENT) $(BUILTIN) tests/test_socket_activation.sh
-	bash tests/test_socket_activation.sh ./$(AGENT) $(abspath $(BUILTIN))
+check-socket: $(AGENT) tests/test_socket_activation.sh
+	bash tests/test_socket_activation.sh ./$(AGENT)
 
 check-m4: $(AGENT) tests/test_m4_patch.sh
 	@if [ -z "$(M4_BASH)" ] || [ -z "$(M4_SHAREDVARS)" ]; then \
@@ -84,15 +81,22 @@ check-m4: $(AGENT) tests/test_m4_patch.sh
 		bash tests/test_m4_patch.sh "$(M4_BASH)" "$(M4_SHAREDVARS)" ./$(AGENT); \
 	fi
 
-check-all: check check-asan check-agent check-builtin check-socket check-transport
+check-all: check check-asan check-agent check-socket check-transport
 
 install: all
 	install -D -m 0755 $(AGENT) $(DESTDIR)$(BINDIR)/cdsm-agent
 	install -D -m 0755 $(BUILTIN) $(DESTDIR)$(LIBDIR)/cbash/sharedvars.so
-	install -D -m 0644 packaging/cbash.bash $(DESTDIR)$(DATADIR)/cbash/cbash.bash
 	install -D -m 0644 packaging/cbash-completion.bash \
 		$(DESTDIR)$(DATADIR)/bash-completion/completions/cbash
 	install -D -m 0644 packaging/cbash.env.example $(DESTDIR)$(DATADIR)/cbash/cbash.env.example
+
+install-cbash:
+	@if [ -z "$(M4_CBASH)" ] || [ -z "$(M4_SHAREDVARS)" ]; then \
+		echo "install-cbash: M4_CBASH=... M4_SHAREDVARS=... requis (sh bash/build_patched.sh)" >&2; \
+		exit 1; \
+	fi
+	install -D -m 0755 $(M4_CBASH) $(DESTDIR)$(BINDIR)/cbash
+	install -D -m 0755 $(M4_SHAREDVARS) $(DESTDIR)$(LIBDIR)/cbash/sharedvars.so
 
 install-systemd:
 	install -D -m 0644 packaging/cbash-agent@.socket \

@@ -1,5 +1,6 @@
 #!/bin/bash
-# test_m4_patch.sh — attribut declare -C + hook dans bash patché.
+# test_m4_patch.sh — shell cbash : chargement auto du builtin, attribution
+# automatique (declare -C), sync automatique (prompt + non interactif).
 # shellcheck disable=SC2016,SC2329
 set -u
 
@@ -42,9 +43,10 @@ if [ ! -S "$SOCK" ]; then
     exit 1
 fi
 
+# Pas de `enable -f` : cbash charge sharedvars.so automatiquement.
 run_bash() {
-    CBASH_SOCKET="$SOCK" "$BASH_BIN" --noprofile --norc -c \
-        "for b in shared_export shared_sync shared_get shared_unset shared_status shared_list; do enable -f '$SHAREDVARS' \"\$b\" || exit 90; done; $1"
+    CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" \
+        --noprofile --norc -c "$1"
 }
 
 # --version : GNU bash + ligne cbash avec la version et l'auteur.
@@ -56,20 +58,46 @@ ck "$( printf '%s\n' "$out" | grep -q '^cbash 0\.1\.0@cloud4t0r$' && echo 0 || e
 ck "$( printf '%s\n' "$out" | grep -q '^GNU bash, version ' && echo 0 || echo 1 )" \
    "cbash --version conserve la version GNU bash"
 
-out=$(run_bash 'declare -C FOO=bar; shared_get FOO') || true
-ck "$( [ "$out" = "bar" ] && echo 0 || echo 1 )" "declare -C declenche le hook SET"
+# Chargement automatique du builtin par CBASH_BUILTIN.
+out=$(run_bash 'type shared_export shared_unset shared_status shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -q 'shared_export is a shell builtin' && echo 0 || echo 1 )" \
+   "builtin charge automatiquement"
 
-out=$(run_bash 'declare -C FOO=bar; declare -p FOO') || true
-ck "$( printf '%s' "$out" | grep -q 'declare -C FOO="bar"' && echo 0 || echo 1 )" "declare -p affiche C"
+# shared_sync et shared_get ne sont pas proposés en cbash.
+if run_bash 'type shared_sync' >/dev/null 2>&1; then
+    ck 1 "shared_sync ne doit pas etre expose"
+else
+    ck 0 "shared_sync absent"
+fi
+if run_bash 'type shared_get' >/dev/null 2>&1; then
+    ck 1 "shared_get ne doit pas etre expose"
+else
+    ck 0 "shared_get absent"
+fi
 
-out=$(run_bash 'declare -C FOO=bar; FOO=baz; shared_get FOO') || true
-ck "$( [ "$out" = "baz" ] && echo 0 || echo 1 )" "affectation FOO=... declenche SET"
+out=$(run_bash 'declare -C FOO=bar; shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -qx 'FOO=bar' && echo 0 || echo 1 )" \
+   "declare -C declenche le hook SET"
 
-out=$(run_bash 'declare -C FOO=bar; unset FOO; shared_get FOO') 2>/dev/null || true
-ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "unset FOO declenche UNSET"
+out=$(run_bash 'declare -C PDECL=bar; declare -p PDECL') || true
+ck "$( printf '%s' "$out" | grep -q 'declare -C PDECL="bar"' && echo 0 || echo 1 )" \
+   "declare -p affiche C"
 
-out=$(run_bash 'shared_export AUTO=init; AUTO=changed; shared_get AUTO') || true
-ck "$( [ "$out" = "changed" ] && echo 0 || echo 1 )" "variable shared_export marquee cluster propage"
+out=$(run_bash 'declare -C FOO=bar; FOO=baz; shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -qx 'FOO=baz' && echo 0 || echo 1 )" \
+   "affectation FOO=... declenche SET"
+
+out=$(run_bash 'declare -C FOO=bar; unset FOO; shared_list') || true
+ck "$( ! printf '%s\n' "$out" | grep -q '^FOO=' && echo 0 || echo 1 )" \
+   "unset FOO declenche UNSET"
+
+out=$(run_bash 'shared_export AUTO=init; AUTO=changed; shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -qx 'AUTO=changed' && echo 0 || echo 1 )" \
+   "variable shared_export marquee cluster propage"
+
+out=$(run_bash 'shared_export AUTO=init; shared_unset AUTO; shared_list') || true
+ck "$( ! printf '%s\n' "$out" | grep -q '^AUTO=' && echo 0 || echo 1 )" \
+   "shared_unset retire la variable de l'agent"
 
 # Attributs orthogonaux : -C ne suppose pas -x ; -Cx exporte vers l'env.
 out=$(run_bash 'declare -C NOEXP=one; env | grep "^NOEXP="') || true
@@ -78,27 +106,80 @@ ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "declare -C seul n'exporte pas dans 
 out=$(run_bash 'declare -Cx EXP=one; env | grep "^EXP=one$"') || true
 ck "$( [ "$out" = "EXP=one" ] && echo 0 || echo 1 )" "declare -Cx exporte dans env"
 
-# Hook de prompt : sans shared_sync ni PROMPT_COMMAND, le bash interactif
-# patché synchronise avant la commande suivante.
+# Sync automatique dans un shell non interactif (-c).
 run_bash 'shared_export REMOTE=fromagent' >/dev/null || true
-out=$(printf "enable -f '%s' shared_export\necho SYNC1=\$REMOTE\nexit\n" "$SHAREDVARS" | \
-    CBASH_SOCKET="$SOCK" "$BASH_BIN" --noprofile --norc -i 2>/dev/null) || true
-ck "$( printf '%s\n' "$out" | grep -q '^SYNC1=fromagent$' && echo 0 || echo 1 )" \
+out=$(run_bash 'printf "SYNC1=%s" "${REMOTE-unset}"') || true
+ck "$( [ "$out" = "SYNC1=fromagent" ] && echo 0 || echo 1 )" \
+   "sync automatique en -c recupere une valeur distante"
+
+# Sync automatique dans un script stdin : mutation puis propagation.
+out=$(printf 'printf "AUTO=%%s\\n" "${REMOTE-unset}"\nREMOTE=changed\necho DONE\n' | \
+    CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc 2>/dev/null) || true
+ck "$( printf '%s\n' "$out" | grep -qx 'AUTO=fromagent' && echo 0 || echo 1 )" \
+   "sync automatique en script recupere la valeur"
+out=$(run_bash 'printf "REMOTE=%s" "${REMOTE-unset}"') || true
+ck "$( [ "$out" = "REMOTE=changed" ] && echo 0 || echo 1 )" \
+   "affectation issue d'une sync auto propage"
+
+# Tombe distante : un script voit la variable puis la voit disparaitre apres
+# un unset fait par un autre cbash, sans commande de sync.
+script="$TMP/tomb.sh"
+cat >"$script" <<EOF
+printf 'BEFORE=%s\n' "\${REMOTE-unset}"
+CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc -c 'unset REMOTE'
+printf 'AFTER=%s\n' "\${REMOTE-unset}"
+EOF
+out=$(CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc "$script") || true
+ck "$( printf '%s\n' "$out" | grep -qx 'BEFORE=changed' && echo 0 || echo 1 )" \
+   "script charge REMOTE avant la tombe"
+ck "$( printf '%s\n' "$out" | grep -qx 'AFTER=unset' && echo 0 || echo 1 )" \
+   "tombe distante retire la variable locale automatiquement"
+
+# Hook de prompt : sans shared_sync ni PROMPT_COMMAND, le shell interactif
+# synchronise avant la commande suivante.
+run_bash 'shared_export REMOTE2=fromagent' >/dev/null || true
+out=$(printf 'echo SYNC2=$REMOTE2\nexit\n' | \
+    CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" \
+    --noprofile --norc -i 2>/dev/null) || true
+ck "$( printf '%s\n' "$out" | grep -qx 'SYNC2=fromagent' && echo 0 || echo 1 )" \
    "hook de prompt synchronise avant la commande"
 
 # Sous-shell : hérite de l'attribut et propage.
-out=$(run_bash 'declare -C G=one; ( G=sub ); shared_get G') || true
-ck "$( [ "$out" = "sub" ] && echo 0 || echo 1 )" "sous-shell herite et propage"
+run_bash 'declare -C G=one' >/dev/null || true
+out=$(run_bash '( G=sub ); shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -qx 'G=sub' && echo 0 || echo 1 )" \
+   "sous-shell herite et propage"
 
 # declare +C retire l'attribut cluster : plus de propagation.
-out=$(run_bash 'declare -C G=one; declare +C G; G=unshared; shared_get G') || true
-ck "$( [ "$out" = "one" ] && echo 0 || echo 1 )" "declare +C coupe la propagation"
+out=$(run_bash 'declare -C G=one; declare +C G; G=unshared; shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -qx 'G=one' && echo 0 || echo 1 )" \
+   "declare +C coupe la propagation"
 
 if run_bash 'declare -C -a ARR=(a b)' >/dev/null 2>"$TMP/err"; then
     ck 1 "declare -C -a doit echouer"
 else
     ck 0 "declare -C -a refuse"
     grep -q 'cluster variables must be plain scalar' "$TMP/err" || ck 1 "message refus tableau"
+fi
+
+# shared_status et erreurs de base.
+out=$(run_bash 'shared_status') || true
+ck "$( printf '%s' "$out" | grep -q '^max_seen=[0-9]* count=[0-9]* budget=[0-9]*$' && echo 0 || echo 1 )" \
+   "shared_status"
+
+if run_bash 'shared_export 1BAD=x' >/dev/null 2>"$TMP/err"; then
+    ck 1 "nom invalide doit echouer"
+else
+    ck 0 "nom invalide refuse"
+    grep -q "shared_export" "$TMP/err" || ck 1 "message d'erreur du nom invalide"
+fi
+
+if env -u CBASH_SOCKET CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" \
+        --noprofile --norc -c 'shared_export X=y' >/dev/null 2>"$TMP/err"; then
+    ck 1 "CBASH_SOCKET absent doit echouer"
+else
+    ck 0 "CBASH_SOCKET absent refuse"
+    grep -q "CBASH_SOCKET" "$TMP/err" || ck 1 "message CBASH_SOCKET absent"
 fi
 
 kill "$PID" 2>/dev/null || true

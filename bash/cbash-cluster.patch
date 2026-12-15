@@ -1,6 +1,21 @@
+diff --git a/builtins.h b/builtins.h
+index 0156593..9d157d0 100644
+--- a/builtins.h
++++ b/builtins.h
+@@ -65,4 +65,8 @@ extern struct builtin static_shell_builtins[];
+ extern struct builtin *shell_builtins;
+ extern struct builtin *current_builtin;
+ 
++#if defined (HAVE_DLOPEN) && defined (HAVE_DLSYM)
++extern int cbash_enable_builtins_from_file (const char *, const char *const *, int);
++#endif
++
+ #endif /* BUILTINS_H */
+diff --git a/builtins/declare.def b/builtins/declare.def
+index 8f7f483..eaea701 100644
 --- a/builtins/declare.def
 +++ b/builtins/declare.def
-@@ -142,9 +142,9 @@
+@@ -142,9 +142,9 @@ local_builtin (WORD_LIST *list)
  }
  
  #if defined (ARRAY_VARS)
@@ -12,7 +27,7 @@
  #endif
  
  static SHELL_VAR *
-@@ -337,6 +337,9 @@
+@@ -337,6 +337,9 @@ declare_internal (WORD_LIST *list, int local_var)
  	  *flags |= att_exported;
  	  array_needs_making = 1;
  	  break;
@@ -22,7 +37,7 @@
  #if defined (CASEMOD_ATTRS)
  #  if defined (CASEMOD_CAPCASE)
  	 case 'c':
-@@ -962,6 +965,18 @@
+@@ -962,6 +965,18 @@ restart_new_var_name:
  	var = convert_var_to_array (var);
  #endif /* ARRAY_VARS */
  
@@ -41,9 +56,56 @@
        /* ksh93 compat: turning on nameref attribute turns off -ilu */
        if (flags_on & att_nameref)
  	VUNSETATTR (var, att_integer|att_uppercase|att_lowercase|att_capcase);
+diff --git a/builtins/enable.def b/builtins/enable.def
+index 72da559..7780c02 100644
+--- a/builtins/enable.def
++++ b/builtins/enable.def
+@@ -72,6 +72,8 @@ $END
+ #include "common.h"
+ #include "bashgetopt.h"
+ #include "findcmd.h"
++#include "../make_cmd.h"
++#include "../dispose_cmd.h"
+ 
+ #if defined (PROGRAMMABLE_COMPLETION)
+ #  include "../pcomplete.h"
+@@ -499,6 +501,31 @@ dyn_load_builtin (WORD_LIST *list, int flags, char *filename)
+   free (new_builtins);
+   return (EXECUTION_SUCCESS);
+ }
++
++int
++cbash_enable_builtins_from_file (const char *filename, const char *const *names, int n)
++{
++  WORD_LIST *list, *tail, *w;
++  int i, r;
++
++  if (filename == 0 || names == 0 || n <= 0)
++    return (EXECUTION_FAILURE);
++
++  list = tail = (WORD_LIST *)NULL;
++  for (i = 0; i < n; i++)
++    {
++      w = make_word_list (make_word (names[i]), (WORD_LIST *)NULL);
++      if (list == 0)
++	list = w;
++      else
++	tail->next = w;
++      tail = w;
++    }
++
++  r = dyn_load_builtin (list, ENABLED, (char *)filename);
++  dispose_words (list);
++  return r;
++}
+ #endif
+ 
+ #if defined (HAVE_DLCLOSE)
+diff --git a/builtins/setattr.def b/builtins/setattr.def
+index b431319..7947a32 100644
 --- a/builtins/setattr.def
 +++ b/builtins/setattr.def
-@@ -455,6 +455,9 @@
+@@ -455,6 +455,9 @@ var_attribute_string (SHELL_VAR *var, int pattr, char *flags)
  
        if (uppercase_p (var))
  	flags[i++] = 'u';
@@ -53,6 +115,8 @@
      }
    else
      {
+diff --git a/eval.c b/eval.c
+index bbf5d88..2617038 100644
 --- a/eval.c
 +++ b/eval.c
 @@ -43,6 +43,7 @@
@@ -63,7 +127,19 @@
  
  #if defined (HISTORY)
  #  include "bashhist.h"
-@@ -354,6 +355,7 @@
+@@ -139,6 +140,11 @@ reader_loop (void)
+       if (temporary_env)
+ 	dispose_used_env_vars ();
+ 
++      /* cbash: synchronisation automatique avant chaque commande
++	 non interactive de haut niveau (scripts, -c). */
++      if (interactive == 0 && parse_and_execute_level == 0)
++	cbash_run_prompt_hook ();
++
+ #if (defined (ultrix) && defined (mips)) || defined (C_ALLOCA)
+       /* Attempt to reclaim memory allocated with alloca (). */
+       (void) alloca (0);
+@@ -354,6 +360,7 @@ parse_command (void)
  #if defined (JOB_CONTROL)
        notify_and_cleanup (-1);
  #endif
@@ -71,9 +147,77 @@
  #if defined (READLINE)
        if (no_line_editing || (bash_input.type == st_stdin && parser_will_prompt ()))
  #endif
+diff --git a/shell.c b/shell.c
+index e59029c..850e032 100644
+--- a/shell.c
++++ b/shell.c
+@@ -763,6 +763,9 @@ main (int argc, char **argv, char **env)
+       if (debugging_mode)
+ 	start_debugger ();
+ 
++      /* cbash: -c est exécuté via parse_and_execute(), hors reader_loop. */
++      cbash_run_prompt_hook ();
++
+ #if defined (ONESHOT)
+       executing = shell_initialized = 1;
+       run_one_command (command_execution_string);
+@@ -1907,6 +1910,42 @@ get_current_user_info (void)
+     }
+ }
+ 
++/* Charge automatiquement le builtin cbash (sharedvars.so) s'il est
++   disponible : $CBASH_BUILTIN, puis les chemins d'installation. */
++static void
++cbash_autoload_builtins (void)
++{
++#if defined (HAVE_DLOPEN) && defined (HAVE_DLSYM)
++  static int done = 0;
++  static const char *names[] = {
++    "shared_export", "shared_unset", "shared_status", "shared_list"
++  };
++  const char *paths[4];
++  const char *env;
++  int n = 0, i;
++
++  if (done)
++    return;
++  done = 1;
++
++  env = getenv ("CBASH_BUILTIN");
++  if (env && *env && running_setuid == 0 && privileged_mode == 0)
++    paths[n++] = env;
++  paths[n++] = "/usr/local/lib/cbash/sharedvars.so";
++  paths[n++] = "/usr/lib64/cbash/sharedvars.so";
++  paths[n++] = "/usr/lib/cbash/sharedvars.so";
++
++  for (i = 0; i < n; i++)
++    {
++      if (access (paths[i], R_OK) == 0)
++	{
++	  (void) cbash_enable_builtins_from_file (paths[i], names, 4);
++	  break;
++	}
++    }
++#endif
++}
++
+ /* Do whatever is necessary to initialize the shell.
+    Put new initializations in here. */
+ static void
+@@ -1984,6 +2023,8 @@ shell_initialize (void)
+   initialize_shell_options (privileged_mode||running_setuid);
+   initialize_bashopts (privileged_mode||running_setuid);
+ #endif
++
++  cbash_autoload_builtins ();
+ }
+ 
+ /* Function called by main () when it appears that the shell has already
+diff --git a/variables.c b/variables.c
+index 4e6f93b..e776318 100644
 --- a/variables.c
 +++ b/variables.c
-@@ -3047,6 +3047,38 @@
+@@ -3047,6 +3047,38 @@ optimized_assignment (SHELL_VAR *entry, const char *value, int aflags)
    return entry;
  }
  
@@ -112,7 +256,7 @@
  /* Bind a variable NAME to VALUE in the HASH_TABLE TABLE, which may be the
     temporary environment (but usually is not).  HFLAGS controls how NAME
     is looked up in TABLE; AFLAGS controls how VALUE is assigned */
-@@ -3214,6 +3246,9 @@
+@@ -3214,6 +3246,9 @@ assign_value:
    if (exported_p (entry))
      array_needs_making = 1;
  
@@ -122,7 +266,7 @@
    return (entry);
  }
  	
-@@ -3369,6 +3404,9 @@
+@@ -3369,6 +3404,9 @@ bind_variable_value (SHELL_VAR *var, char *value, int aflags)
    if (exported_p (var))
      array_needs_making = 1;
  
@@ -132,7 +276,7 @@
    return (var);
  }
  
-@@ -3792,6 +3830,8 @@
+@@ -3792,6 +3830,8 @@ unbind_variable (const char *name)
  
    v = var_lookup (name, shell_variables);
    nv = (v && nameref_p (v)) ? find_variable_nameref (v) : (SHELL_VAR *)NULL;
@@ -141,9 +285,11 @@
    if (nv == &nameref_maxloop_value)
      {
        internal_warning (_("%s: maximum nameref depth (%d) exceeded"), name, NAMEREF_MAX);
+diff --git a/variables.h b/variables.h
+index e939e59..2576174 100644
 --- a/variables.h
 +++ b/variables.h
-@@ -117,7 +117,7 @@
+@@ -117,7 +117,7 @@ typedef struct _vlist {
  
  #define attmask_user	0x0000fff
  
@@ -152,7 +298,7 @@
  
  /* These define attributes you can set on readonly variables using declare.
     You're allowed to set the readonly attribute on a readonly variable.
-@@ -135,6 +135,7 @@
+@@ -135,6 +135,7 @@ typedef struct _vlist {
  #define att_special	0x0010000	/* requires special handling */
  #define att_nofree	0x0020000	/* do not free value on unset */
  #define att_regenerate	0x0040000	/* regenerate when exported */
@@ -160,14 +306,7 @@
  
  #define	attmask_int	0x00ff000
  
-@@ -156,12 +157,25 @@
- #define lowercase_p(var)	((((var)->attributes) & (att_lowercase)))
- #define capcase_p(var)		((((var)->attributes) & (att_capcase)))
- #define nameref_p(var)		((((var)->attributes) & (att_nameref)))
-+#define cluster_p(var)		((((var)->attributes) & (att_cluster)))
- 
- #define invisible_p(var)	((((var)->attributes) & (att_invisible)))
- #define non_unsettable_p(var)	((((var)->attributes) & (att_nounset)))
+@@ -162,6 +163,18 @@ typedef struct _vlist {
  #define noassign_p(var)		((((var)->attributes) & (att_noassign)))
  #define imported_p(var)		((((var)->attributes) & (att_imported)))
  #define specialvar_p(var)	((((var)->attributes) & (att_special)))
@@ -186,6 +325,8 @@
  #define nofree_p(var)		((((var)->attributes) & (att_nofree)))
  #define regen_p(var)		((((var)->attributes) & (att_regenerate)))
  
+diff --git a/version.c b/version.c
+index 762d77a..7ec3989 100644
 --- a/version.c
 +++ b/version.c
 @@ -34,6 +34,8 @@
@@ -197,7 +338,7 @@
  extern char *shell_name;
  
  /* Defines from version.h */
-@@ -88,6 +90,7 @@
+@@ -88,6 +90,7 @@ void
  show_shell_version (int extended)
  {
    printf (_("GNU bash, version %s (%s)\n"), shell_version_string (), MACHTYPE);

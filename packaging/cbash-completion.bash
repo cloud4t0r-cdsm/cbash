@@ -8,5 +8,4 @@ _cbash_var_names() {
     COMPREPLY=( $(compgen -W "$names" -- "$cur") )
 }
 
-complete -F _cbash_var_names shared_get
 complete -F _cbash_var_names shared_unset

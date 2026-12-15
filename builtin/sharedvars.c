@@ -12,6 +12,7 @@
  *   shared_unset NAME          écrit une tombe LWW et retire la variable locale
  *   shared_status              compteurs/état de l'agent
  *   shared_list                variables non supprimées de l'agent
+ *   shared_reset --yes         efface le cluster (marqueur de reset LWW)
  *
  * Le socket de l'agent est lu dans CBASH_SOCKET.
  */
@@ -322,10 +323,68 @@ static int do_sync(int quiet) {
             if (apply_local(e.name, "") != EXECUTION_SUCCESS) rc = EXECUTION_FAILURE;
         }
     }
+
+    /* Retire les variables locales C absentes de la table de l'agent
+       (apres un reset distant, ou copie orpheline). */
+    SHELL_VAR **local_vars = all_visible_variables();
+    if (local_vars) {
+        for (size_t i = 0; local_vars[i]; i++) {
+            SHELL_VAR *lv = local_vars[i];
+            if (!cluster_p(lv)) continue;
+            const char *lname = name_cell(lv);
+            if (!lname) continue;
+            int present = 0;
+            for (size_t j = 0; j < cbash_vars_count(remote); j++) {
+                cbash_vars_entry_view_t re;
+                if (cbash_vars_at(remote, j, &re) == 0 && !re.deleted &&
+                    strcmp(re.name, lname) == 0) {
+                    present = 1;
+                    break;
+                }
+            }
+            if (!present) {
+                char *dup = strdup(lname);
+                if (dup) {
+                    if (unbind_variable(dup) != 0) rc = EXECUTION_FAILURE;
+                    free(dup);
+                }
+            }
+        }
+        free(local_vars);
+    }
     applying_remote--;
     maybe_make_export_env();
     cbash_vars_free(remote);
     return rc;
+}
+
+/* Efface toutes les variables du cluster (marqueur de reset LWW). */
+int shared_reset_builtin(WORD_LIST *list) {
+    if (!list || list->next || !list->word || !list->word->word ||
+        strcmp(list->word->word, "--yes") != 0) {
+        builtin_error("usage: shared_reset --yes (efface toutes les variables du cluster)");
+        return EXECUTION_FAILURE;
+    }
+    const char *sock = agent_socket();
+    if (!sock) {
+        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        return EXECUTION_FAILURE;
+    }
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        builtin_error("connexion a l'agent impossible sur %s", sock);
+        return EXECUTION_FAILURE;
+    }
+    uint64_t version = 0;
+    int st = cbash_rpc_reset(fd, &version);
+    cbash_rpc_close(fd);
+    if (st != 0) {
+        builtin_error("shared_reset: %s", cbash_vars_strerror(st));
+        return EXECUTION_FAILURE;
+    }
+    (void)do_sync(1);
+    maybe_make_export_env();
+    return EXECUTION_SUCCESS;
 }
 
 static char *shared_export_doc[] = {
@@ -367,4 +426,14 @@ static char *shared_list_doc[] = {
 struct builtin shared_list_struct = {
     "shared_list", shared_list_builtin, BUILTIN_ENABLED,
     shared_list_doc, "shared_list", NULL
+};
+
+static char *shared_reset_doc[] = {
+    "Efface toutes les variables du cluster (marqueur de reset LWW).",
+    "Usage: shared_reset --yes",
+    NULL
+};
+struct builtin shared_reset_struct = {
+    "shared_reset", shared_reset_builtin, BUILTIN_ENABLED,
+    shared_reset_doc, "shared_reset --yes", NULL
 };

@@ -95,6 +95,7 @@ n'est à configurer.
 | État de l'agent | `shared_status` | Affiche `max_seen`, le nombre d'entrées et le budget. |
 | Raccourci export+cluster | `shared_export FOO=bar` | Écrit dans l'agent et marque la variable locale `C` et `x`. |
 | Suppression explicite | `shared_unset FOO` | Écrit une tombe et retire la variable locale (équivalent administrable de `unset`). |
+| Reset du cluster | `shared_reset --yes` | Efface toutes les variables via un marqueur de reset LWW ; les shells ouverts nettoient leurs variables `C` au sync suivant. |
 
 ### Synchronisation automatique
 
@@ -218,32 +219,43 @@ Pour le shell de dev, l'auto-chargement utilise d'abord `$CBASH_BUILTIN`
 
 ## 5. Remise à zéro d'un cluster (tombes accumulées)
 
-Les tombes LWW ne sont pas collectées en v1 : chaque `unset`/suppression
-laisse une entrée `deleted` qui consomme le budget (`shared_status` affiche
-`count` tombes comprises). Si la table approche le budget ou si l'on veut
-repartir d'un cluster vide, faire une **remise à zéro coordonnée** :
+Les tombes LWW ne sont pas collectées automatiquement en v1 : chaque
+`unset`/suppression laisse une entrée `deleted` qui consomme le budget
+(`shared_status` affiche `count` tombes comprises). Pour purger la table sans
+arrêter les agents, utiliser le **reset LWW** :
 
-1. Fermer tous les shells `cbash` du cluster (sinon une variable locale `C`
-   encore ouverte peut réécrire l'agent au prochain prompt).
-2. Sur **chaque** nœud, arrêter l'agent et sa socket :
-   ```sh
-   sudo systemctl stop cbash-agent@moncluster.service cbash-agent@moncluster.socket
-   pgrep -a cdsm-agent || true        # doit ne rien renvoyer
-   ```
-3. Redémarrer la socket sur chaque nœud (socket activation) :
-   ```sh
-   sudo systemctl start cbash-agent@moncluster.socket
-   ```
-4. Vérifier dans un nouveau `cbash` :
-   ```bash
-   shared_status     # max_seen=0 count=0 budget=1048576
-   shared_list       # vide
-   ```
+```bash
+shared_reset --yes
+```
 
-Cette procédure est couverte par `make check-transport` (arrêt propre des deux
-agents, disparition des sockets/segments SHM, redémarrage, tables vides).
-Elle efface toutes les variables du cluster : à planifier comme une opération
-de maintenance.
+`shared_reset --yes` efface toutes les entrées de l'agent local et pose un
+marqueur `(reset_version, reset_origin)` supérieur au `max_seen` courant. Ce
+marqueur se propage par le merge LWW normal :
+
+- un autre nœud qui reçoit le marqueur remplace sa table par la table gagnante
+  et repart vide (les anciennes entrées/tombes ne peuvent pas ressusciter) ;
+- un shell `cbash` ouvert retire automatiquement ses variables locales `C`
+  absentes de la nouvelle table au prompt/commande suivant ;
+- les écritures faites après le reset reçoivent des versions supérieures au
+  marqueur et se synchronisent normalement ;
+- en cas de resets concurrents, `(reset_version, reset_origin)` départage de
+  façon déterministe.
+
+`shared_reset` sans `--yes` est refusé. La commande efface **toutes** les
+variables du cluster : c'est une opération d'administration.
+
+En repli (ou pour repartir d'un état totalement neuf, y compris anciens
+segments), on peut aussi arrêter tous les agents puis les redémarrer :
+
+```sh
+# sur chaque nœud
+sudo systemctl stop cbash-agent@moncluster.service cbash-agent@moncluster.socket
+pgrep -a cdsm-agent || true        # doit ne rien renvoyer
+sudo systemctl start cbash-agent@moncluster.socket
+```
+
+Les deux mécanismes sont couverts par `make check-transport` et
+`make check-m4`.
 
 ## 6. Dépannage
 

@@ -6,9 +6,10 @@
 #include <string.h>
 #include <sys/types.h>
 
-/* Format filaire v1 :
- *   header 24 o : "CBV1" | u16 format | u16 flags | u32 budget |
- *                 u64 max_seen | u32 count
+/* Format filaire v2 :
+ *   header 48 o : "CBV2" | u16 format | u16 flags | u32 budget |
+ *                 u64 max_seen | u32 count | u64 reset_version |
+ *                 reset_origin[16]
  *   entrée 32 o + name + value :
  *                 u8 name_len | u8 flags | u16 reserved | u32 value_len |
  *                 u64 version | origin[16] | name | value
@@ -17,9 +18,9 @@
 #define CB_WIRE_MAGIC0 'C'
 #define CB_WIRE_MAGIC1 'B'
 #define CB_WIRE_MAGIC2 'V'
-#define CB_WIRE_MAGIC3 '1'
-#define CB_WIRE_FORMAT 1u
-#define CB_HEADER_SIZE 24u
+#define CB_WIRE_MAGIC3 '2'
+#define CB_WIRE_FORMAT 2u
+#define CB_HEADER_SIZE 48u
 #define CB_ENTRY_FIXED 32u
 #define CB_FLAG_DELETED 0x01u
 
@@ -36,6 +37,8 @@ struct cbash_vars {
     uint32_t  budget;
     uint64_t  max_seen;
     uint8_t   origin[CBASH_ORIGIN_SIZE];
+    uint64_t  reset_version;
+    uint8_t   reset_origin[CBASH_ORIGIN_SIZE];
     entry_t  *entries;
     size_t    count;
     size_t    cap;
@@ -240,6 +243,22 @@ int cbash_vars_del(cbash_vars_t *v, const char *name, uint64_t *out_version) {
     return local_write(v, name, NULL, 0, 1, out_version);
 }
 
+int cbash_vars_reset(cbash_vars_t *v, uint64_t *out_version) {
+    if (!v) return CBASH_VARS_ERR_INVAL;
+    if (v->max_seen == UINT64_MAX) return CBASH_VARS_ERR_INVAL;
+    for (size_t i = 0; i < v->count; i++) entry_clear(&v->entries[i]);
+    v->count = 0;
+    v->reset_version = v->max_seen + 1;
+    memcpy(v->reset_origin, v->origin, CBASH_ORIGIN_SIZE);
+    v->max_seen = v->reset_version;
+    if (out_version) *out_version = v->reset_version;
+    return CBASH_VARS_OK;
+}
+
+uint64_t cbash_vars_reset_version(const cbash_vars_t *v) {
+    return v ? v->reset_version : 0;
+}
+
 int cbash_vars_get(const cbash_vars_t *v, const char *name,
                    cbash_vars_entry_view_t *out) {
     if (!v || !name || !out) return CBASH_VARS_ERR_INVAL;
@@ -303,6 +322,11 @@ int cbash_vars_serialize(const cbash_vars_t *v, unsigned char **out, size_t *out
     put_le32(buf + 8, v->budget);
     put_le64(buf + 12, v->max_seen);
     put_le32(buf + 20, (uint32_t)v->count);
+    put_le64(buf + 24, v->reset_version);
+    if (v->reset_version != 0)
+        memcpy(buf + 32, v->reset_origin, CBASH_ORIGIN_SIZE);
+    else
+        memset(buf + 32, 0, CBASH_ORIGIN_SIZE);
     p = buf + CB_HEADER_SIZE;
 
     for (size_t i = 0; i < v->count; i++) {
@@ -342,13 +366,24 @@ int cbash_vars_deserialize(const unsigned char *buf, size_t len,
     if (budget != expected_budget) return CBASH_VARS_ERR_BUDGET_MISMATCH;
     uint64_t max_seen = get_le64(buf + 12);
     uint32_t count = get_le32(buf + 20);
+    uint64_t reset_version = get_le64(buf + 24);
+    const unsigned char *reset_origin = buf + 32;
     if (count > (len - CB_HEADER_SIZE) / CB_ENTRY_FIXED)
         return CBASH_VARS_ERR_FORMAT;
+    if (reset_version > max_seen)
+        return CBASH_VARS_ERR_FORMAT;
+    if (reset_version == 0) {
+        for (size_t i = 0; i < CBASH_ORIGIN_SIZE; i++)
+            if (reset_origin[i] != 0) return CBASH_VARS_ERR_FORMAT;
+    }
 
     cbash_vars_t *v = NULL;
     int rc = table_alloc(budget, &v);
     if (rc != CBASH_VARS_OK) return rc;
     v->max_seen = max_seen;
+    v->reset_version = reset_version;
+    if (reset_version != 0)
+        memcpy(v->reset_origin, reset_origin, CBASH_ORIGIN_SIZE);
 
     size_t off = CB_HEADER_SIZE;
     for (uint32_t i = 0; i < count; i++) {
@@ -364,7 +399,10 @@ int cbash_vars_deserialize(const unsigned char *buf, size_t len,
         if (nlen == 0 || nlen > CBASH_VAR_NAME_MAX || vlen > CBASH_VAR_VALUE_MAX) {
             rc = CBASH_VARS_ERR_FORMAT; break;
         }
-        if (version == 0 || version > max_seen) { rc = CBASH_VARS_ERR_FORMAT; break; }
+        if (version == 0 || version > max_seen ||
+            (reset_version != 0 && version <= reset_version)) {
+            rc = CBASH_VARS_ERR_FORMAT; break;
+        }
         if (off + nlen > len || off + nlen + vlen > len) {
             rc = CBASH_VARS_ERR_FORMAT; break;
         }
@@ -405,6 +443,8 @@ static int table_clone(const cbash_vars_t *src, cbash_vars_t **out) {
     if (rc != CBASH_VARS_OK) return rc;
     v->max_seen = src->max_seen;
     memcpy(v->origin, src->origin, CBASH_ORIGIN_SIZE);
+    v->reset_version = src->reset_version;
+    memcpy(v->reset_origin, src->reset_origin, CBASH_ORIGIN_SIZE);
     rc = reserve(v, src->count);
     if (rc != CBASH_VARS_OK) { cbash_vars_free(v); return rc; }
     for (size_t i = 0; i < src->count; i++) {
@@ -416,6 +456,13 @@ static int table_clone(const cbash_vars_t *src, cbash_vars_t **out) {
     return CBASH_VARS_OK;
 }
 
+static int reset_cmp(uint64_t av, const uint8_t ao[CBASH_ORIGIN_SIZE],
+                     uint64_t bv, const uint8_t bo[CBASH_ORIGIN_SIZE]) {
+    if (av != bv) return (av < bv) ? -1 : 1;
+    if (av == 0) return 0;
+    return memcmp(ao, bo, CBASH_ORIGIN_SIZE);
+}
+
 int cbash_vars_merge_ex(cbash_vars_t *local, const unsigned char *buf, size_t len,
                         int *changed) {
     if (changed) *changed = 0;
@@ -423,6 +470,34 @@ int cbash_vars_merge_ex(cbash_vars_t *local, const unsigned char *buf, size_t le
     cbash_vars_t *remote = NULL;
     int rc = cbash_vars_deserialize(buf, len, local->budget, &remote);
     if (rc != CBASH_VARS_OK) return rc;
+
+    int rcmp = reset_cmp(remote->reset_version, remote->reset_origin,
+                         local->reset_version, local->reset_origin);
+    if (rcmp > 0 || rcmp < 0) {
+        /* Le marqueur de reset gagnant remplace la table perdante : les
+           entrées de l'autre côté (écrites avant/contre le reset) sont
+           ignorées. On conserve l'origine d'écriture locale et on avance
+           max_seen au maximum des deux pour garder l'horloge Lamport
+           strictement croissante. */
+        cbash_vars_t *tmp = NULL;
+        if (rcmp > 0) {
+            rc = table_clone(remote, &tmp);
+            if (rc != CBASH_VARS_OK) { cbash_vars_free(remote); return rc; }
+            memcpy(tmp->origin, local->origin, CBASH_ORIGIN_SIZE);
+            if (local->max_seen > tmp->max_seen) tmp->max_seen = local->max_seen;
+        } else {
+            rc = table_clone(local, &tmp);
+            if (rc != CBASH_VARS_OK) { cbash_vars_free(remote); return rc; }
+            if (remote->max_seen > tmp->max_seen) tmp->max_seen = remote->max_seen;
+        }
+        cbash_vars_t old = *local;
+        *local = *tmp;
+        *tmp = old;
+        cbash_vars_free(tmp);
+        cbash_vars_free(remote);
+        if (changed) *changed = 1;
+        return CBASH_VARS_OK;
+    }
 
     cbash_vars_t *tmp = NULL;
     rc = table_clone(local, &tmp);

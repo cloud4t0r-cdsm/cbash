@@ -13,7 +13,10 @@ Commandes d'administration disponibles dans cbash :
 - `shared_unset NAME` : écrit une tombe LWW dans l'agent et retire la variable
   locale ;
 - `shared_status` : compteurs/état de l'agent (`max_seen`, `count`, `budget`) ;
-- `shared_list` : variables non supprimées de l'agent (`NAME=VALUE`).
+- `shared_list` : variables non supprimées de l'agent (`NAME=VALUE`) ;
+- `shared_reset --yes` : efface la table du cluster via un marqueur de reset
+  LWW (purge tombes/variables ; propagation aux autres nœuds et nettoyage des
+  variables locales `C` des shells ouverts).
 
 Le mécanisme principal est l'attribut bash `declare -C` : les affectations
 `FOO=...` et `unset FOO` d'une variable `C` sont propagées à l'agent par le

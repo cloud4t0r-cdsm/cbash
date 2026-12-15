@@ -9,3 +9,5 @@ _cbash_var_names() {
 }
 
 complete -F _cbash_var_names shared_unset
+
+complete -W "--yes" shared_reset

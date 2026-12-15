@@ -59,9 +59,11 @@ ck "$( printf '%s\n' "$out" | grep -q '^GNU bash, version ' && echo 0 || echo 1 
    "cbash --version conserve la version GNU bash"
 
 # Chargement automatique du builtin par CBASH_BUILTIN.
-out=$(run_bash 'type shared_export shared_unset shared_status shared_list') || true
+out=$(run_bash 'type shared_export shared_unset shared_status shared_list shared_reset') || true
 ck "$( printf '%s\n' "$out" | grep -q 'shared_export is a shell builtin' && echo 0 || echo 1 )" \
    "builtin charge automatiquement"
+ck "$( printf '%s\n' "$out" | grep -q 'shared_reset is a shell builtin' && echo 0 || echo 1 )" \
+   "shared_reset charge automatiquement"
 
 # shared_sync et shared_get ne sont pas proposés en cbash.
 if run_bash 'type shared_sync' >/dev/null 2>&1; then
@@ -161,6 +163,33 @@ else
     ck 0 "declare -C -a refuse"
     grep -q 'cluster variables must be plain scalar' "$TMP/err" || ck 1 "message refus tableau"
 fi
+
+# Reset du cluster : confirmation obligatoire, efface agent + variables
+# locales C du shell courant, et se propage aux autres shells.
+if run_bash 'shared_reset' >/dev/null 2>"$TMP/err"; then
+    ck 1 "shared_reset sans --yes doit echouer"
+else
+    ck 0 "shared_reset sans --yes refuse"
+    grep -q 'shared_reset --yes' "$TMP/err" || ck 1 "usage shared_reset"
+fi
+out=$(run_bash 'declare -C RST=one; shared_reset --yes; printf "LOCAL=%s\n" "${RST-unset}"; shared_list') || true
+ck "$( printf '%s\n' "$out" | grep -qx 'LOCAL=unset' && echo 0 || echo 1 )" \
+   "shared_reset retire la variable locale C"
+ck "$( ! printf '%s\n' "$out" | grep -q '^RST=' && echo 0 || echo 1 )" \
+   "shared_reset vide la table de l'agent"
+
+reset_script="$TMP/reset.sh"
+cat >"$reset_script" <<EOF
+shared_export TORST=initial
+printf 'BEFORE=%s\n' "\${TORST-unset}"
+CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc -c 'shared_reset --yes'
+printf 'AFTER=%s\n' "\${TORST-unset}"
+EOF
+out=$(CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc "$reset_script") || true
+ck "$( printf '%s\n' "$out" | grep -qx 'BEFORE=initial' && echo 0 || echo 1 )" \
+   "shell ouvert voit la variable avant reset distant"
+ck "$( printf '%s\n' "$out" | grep -qx 'AFTER=unset' && echo 0 || echo 1 )" \
+   "reset distant nettoie la variable locale au sync suivant"
 
 # shared_status et erreurs de base.
 out=$(run_bash 'shared_status') || true

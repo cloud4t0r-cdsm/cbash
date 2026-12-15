@@ -25,8 +25,9 @@ automatiques.
 
 Limites v1 assumées : pas de push `SUBSCRIBE`/`NOTIFY` (synchronisation au
 prompt / avant chaque commande de haut niveau), pas de GC automatique des
-tombes (table bornée par le budget ; procédure de remise à zéro coordonnée
-dans `docs/INSTALL.md`), pas de rafraîchissement pendant une commande longue.
+tombes (table bornée par le budget ; `shared_reset --yes` pose un marqueur de
+reset LWW qui purge la table et se propage sans arrêter les agents, voir
+`docs/INSTALL.md`), pas de rafraîchissement pendant une commande longue.
 
 ## Installation et exemples
 
@@ -69,6 +70,7 @@ declare -Cx EXPORTED=1    # partagée + exportée dans l'environnement
 unset FOO                 # tombe LWW propagée
 shared_list               # variables non supprimées de l'agent
 shared_status             # max_seen / count / budget
+shared_reset --yes        # purge toutes les tombes/variables (reset LWW)
 ```
 
 Un autre cbash sur le même agent (ou une autre machine) voit `FOO` et les
@@ -120,7 +122,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md),
 |---|---|---|
 | `libvars/` | Table TLV de variables : sérialisation, budget, merge LWW pur | M0 |
 | `agent/` | `cdsm-agent` : démon local, RPC socket Unix, transport `libcdsm` + hook merge | M0/M1 |
-| `builtin/` | `sharedvars.so` : chargé automatiquement par cbash ; admin `shared_export`, `shared_unset`, `shared_status`, `shared_list` | M4 |
+| `builtin/` | `sharedvars.so` : chargé automatiquement par cbash ; admin `shared_export`, `shared_unset`, `shared_status`, `shared_list`, `shared_reset --yes` | M4 |
 | `bash/` | Patch `cbash-cluster.patch` et script `build_patched.sh` | M4 |
 | `tests/` | Tests unitaires libvars, RPC, transport, socket, cbash M4 | M0+ |
 | `packaging/` | Spec RPM, unités systemd, exemple d'environnement, complétion | M3 |
@@ -129,11 +131,11 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md),
 ## Compilation et tests
 
 ```sh
-make check            # test_vars, 367 assertions attendues
+make check            # test_vars, 404 assertions attendues
 make check-asan       # ASan + UBSan + LeakSanitizer
-make check-agent      # RPC agent, 64 assertions attendues
+make check-agent      # RPC agent, 73 assertions attendues
 make check-socket     # socket activation via systemd-socket-activate
-make check-transport  # deux agents loopback libcdsm, 18 assertions (~45 s)
+make check-transport  # deux agents loopback libcdsm, 22 assertions (~45 s)
 make check-auth       # auth multi-uid (root + setpriv, 8 assertions)
 make check-asan-agent # test_agent + test_transport sous ASan/UBSan
 
@@ -141,7 +143,7 @@ make CDSM_DIR=../libcdsm
 sh bash/build_patched.sh
 . /tmp/cbash-m4/paths.env
 make CDSM_DIR=../libcdsm check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
-                      # cbash auto-chargé/sync auto, 25 assertions attendues
+                      # cbash auto-chargé/sync auto, 31 assertions attendues
 make CDSM_DIR=../libcdsm check-asan-m4 M4_BASH="$M4_BASH" \
      M4_SHAREDVARS_ASAN="$M4_SHAREDVARS_ASAN"   # même scénario sous ASan/UBSan
 ```
@@ -163,10 +165,10 @@ la complétion ; `make install-cbash` installe le shell patché `cbash` et le
 `sharedvars.so` compilé contre les en-têtes patchés ; `make install-systemd`
 pose les unités `cbash-agent@.socket/.service`.
 
-`include/cbash_vars.h` documente l'API. Format filaire v1 : en-tête 24 o
-(`CBV1`, format, budget, max_seen, count) + entrées triées par nom
-(`name_len`, flags, value_len, version, origin[16], name, value), entiers
-little-endian. Une tombe a `flags=1` et `value_len=0`.
+`include/cbash_vars.h` documente l'API. Format filaire v2 : en-tête 48 o
+(`CBV2`, format, budget, max_seen, count, reset_version, reset_origin[16]) +
+entrées triées par nom (`name_len`, flags, value_len, version, origin[16],
+name, value), entiers little-endian. Une tombe a `flags=1` et `value_len=0`.
 
 ## CI GitLab
 
@@ -202,10 +204,11 @@ désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
 
 M0 à M4 livrés. Durcissement v1 fait : test d'auth multi-uid automatisé,
 agent et builtin M4 sous ASan/UBSan, token `/etc/cbash/*.env` en `0600 root:root`,
-procédure de remise à zéro des tombes documentée et testée. Reste à traiter si besoin :
-push `SUBSCRIBE`/`NOTIFY` pour rafraîchir pendant une commande longue, GC
-automatique des tombes, scénario systemd complet rejoué sur cible, extension
-des cas limites M4 (fonctions/sous-shells).
+reset LWW `shared_reset --yes` (format filaire v2) pour purger les tombes sans
+arrêt des agents. Reste à traiter si besoin : push `SUBSCRIBE`/`NOTIFY` pour
+rafraîchir pendant une commande longue, GC automatique périodique des tombes,
+scénario systemd complet rejoué sur cible, extension des cas limites M4
+(fonctions/sous-shells).
 
 ## Licence
 

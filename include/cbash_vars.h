@@ -15,6 +15,13 @@
  * La table est sérialisée dans un format little-endian borné par un budget
  * fixe. Toute opération qui ferait dépasser le budget échoue avec
  * CBASH_VARS_ERR_BUDGET sans modifier la table.
+ *
+ * Remise à zéro (format v2) : la table porte un marqueur de reset
+ * (reset_version Lamport, reset_origin). Un reset efface toutes les entrées et
+ * avance reset_version à max_seen+1. Au merge, le marqueur de reset le plus
+ * grand (reset_version puis origine) gagne : la table perdante est remplacée
+ * (ou ses entrées ignorées), ce qui empêche un nœud en retard de ressusciter
+ * des variables supprimées et permet de purger les tombes sans arrêt complet.
  */
 
 #define CBASH_VAR_NAME_MAX      127u
@@ -48,7 +55,7 @@ typedef struct {
 } cbash_vars_entry_view_t;
 
 /* Crée une table vide avec le budget de sérialisation donné (octets).
-   budget < 24 est refusé (taille minimale de l'en-tête). */
+   budget < 48 est refusé (taille minimale de l'en-tête v2). */
 cbash_vars_t *cbash_vars_new(uint32_t budget);
 void cbash_vars_free(cbash_vars_t *v);
 
@@ -63,6 +70,12 @@ int cbash_vars_set_origin(cbash_vars_t *v, const uint8_t origin[CBASH_ORIGIN_SIZ
 int cbash_vars_set(cbash_vars_t *v, const char *name,
                    const void *value, size_t value_len, uint64_t *out_version);
 int cbash_vars_del(cbash_vars_t *v, const char *name, uint64_t *out_version);
+
+/* Remise à zéro locale : efface toutes les entrées (tombes comprises), pose
+   reset_version = max_seen + 1 et met max_seen à jour. out_version peut être
+   NULL. Refusé si max_seen == UINT64_MAX. */
+int cbash_vars_reset(cbash_vars_t *v, uint64_t *out_version);
+uint64_t cbash_vars_reset_version(const cbash_vars_t *v);
 
 /* Lecture locale. Une tombe est rendue avec deleted=1 (pas NOTFOUND). */
 int cbash_vars_get(const cbash_vars_t *v, const char *name,

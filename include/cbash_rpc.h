@@ -18,6 +18,7 @@
  *   GET    : u8 deleted | u8 reserved[3] | u64 version | u32 value_len | value
  *   LIST   : représentation filaire libvars (cbash_vars_serialize)
  *   STATUS : u64 max_seen | u64 count | u32 budget
+ *   RESET  : u64 reset_version (efface la table et pose un marqueur de reset)
  */
 
 #define CBASH_RPC_MAGIC 0x31425243u /* "CBR1" en little-endian */
@@ -29,6 +30,7 @@
 #define CBASH_RPC_GET    4u
 #define CBASH_RPC_LIST   5u
 #define CBASH_RPC_STATUS 6u
+#define CBASH_RPC_RESET  7u
 
 /* Taille maximale d'un payload, généreuse par rapport au budget max libvars. */
 #define CBASH_RPC_MAX_PAYLOAD (CBASH_DEFAULT_BUDGET + 4096u)

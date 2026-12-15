@@ -18,5 +18,6 @@ int cbash_rpc_get(int fd, const char *name, int *deleted, uint64_t *version,
                   unsigned char **value, size_t *value_len);
 int cbash_rpc_list(int fd, unsigned char **wire, size_t *wire_len);
 int cbash_rpc_status(int fd, uint64_t *max_seen, uint64_t *count, uint32_t *budget);
+int cbash_rpc_reset(int fd, uint64_t *out_version);
 
 #endif /* CBASH_CLIENT_H */

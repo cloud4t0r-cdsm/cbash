@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from test_agent import HDR, LIST, SET, GET, DEL, request, pack_name, parse_wire, wait_socket
+from test_agent import HDR, LIST, SET, GET, DEL, RESET, request, pack_name, parse_wire, wait_socket
 
 fails = 0
 checks = 0
@@ -167,6 +167,29 @@ def main():
             ck(ea.get("RKEY", (0, 0, None))[2] == b"apres-restart", "A voit RKEY")
             ck("BKEY" in eb and eb["BKEY"][2] == b"deux", "B a recharge BKEY")
             ck("AKEY" in eb and (eb["AKEY"][0] & 1), "B a recharge la tombe AKEY")
+
+        # Reset propage en ligne (marqueur LWW) : les deux tables se vident,
+        # puis les ecritures posterieures se synchronisent normalement.
+        st, body = rpc(sock_a, RESET)
+        ck(st == 0 and len(body) == 8 and struct.unpack("<Q", body)[0] > 0,
+           "RESET sur A")
+        wait_both(sock_a, sock_b,
+                  lambda a, b: a == {} and b == {},
+                  "propagation du reset A/B")
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        ck(ea == {} and eb == {}, "tables vides apres reset propage")
+        ck(rpc_set(sock_a, "REBORN", b"ok") == 0, "SET apres reset")
+        wait_both(sock_a, sock_b,
+                  lambda a, b: "REBORN" in a and "REBORN" in b and
+                               a["REBORN"][2] == b"ok",
+                  "convergence apres reset")
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        ck(ea is not None and eb is not None and
+           ea.get("REBORN", (None, None, None))[2] == b"ok" and
+           eb.get("REBORN", (None, None, None))[2] == b"ok",
+           "valeur post-reset converge")
 
         # Remise a zero documentee : arret propre de TOUS les agents
         # (cdsm_cleanup retire les segments SHM), puis redemarrage : les

@@ -1,7 +1,7 @@
 # libcdsm — conception M4 : attribut cluster dans bash
 
 **Statut : livré (2026-12-15).** Le projet ne propose que le shell `cbash` ;
-le bash standard n'est pas une interface supportée. `check-m4` : **25
+le bash standard n'est pas une interface supportée. `check-m4` : **31
 assertions PASS**.
 
 ## 1. Objectif
@@ -25,7 +25,7 @@ synchronisation et la lecture sont automatiques.
   `patchlevel.h` à **15** avant d'appliquer le patch cbash.
 
 Validation : `sh bash/build_patched.sh` puis `make check-m4` avec les
-variables de `paths.env` → **25 assertions PASS**.
+variables de `paths.env` → **31 assertions PASS**.
 
 ## 3. Sémantique
 
@@ -60,7 +60,7 @@ variables de `paths.env` → **25 assertions PASS**.
   `/usr/local/lib/cbash/sharedvars.so`, `/usr/lib64/cbash/sharedvars.so`,
   `/usr/lib/cbash/sharedvars.so`.
 - Builtins chargés automatiquement : `shared_export`, `shared_unset`,
-  `shared_status`, `shared_list`.
+  `shared_status`, `shared_list`, `shared_reset`.
 - `sharedvars.so` peut être compilé contre les en-têtes bash 5.3.15 système
   (RPM/Makefile) grâce aux définitions de compatibilité `att_cluster`/hooks
   dans `builtin/sharedvars.c` ; le job CI et le RPM utilisent le module
@@ -78,7 +78,7 @@ variables de `paths.env` → **25 assertions PASS**.
 | `builtins/enable.def`, `shell.c` | chargement auto du `.so` | `cbash_enable_builtins_from_file`, `cbash_autoload_builtins` |
 | `eval.c`, `shell.c` | sync automatique | prompt, `reader_loop`, `-c` |
 
-## 6. Tests `check-m4` (25 assertions)
+## 6. Tests `check-m4` (31 assertions)
 
 `make check-m4 M4_BASH=... M4_SHAREDVARS=...` vérifie notamment :
 
@@ -88,6 +88,8 @@ variables de `paths.env` → **25 assertions PASS**.
 - `declare -C FOO=bar` déclenche SET, `declare -p` affiche `C`, `FOO=...`
   propage, `unset FOO` propage UNSET ;
 - `shared_export`/`shared_unset`/`shared_status`/`shared_list` ;
+- `shared_reset --yes` (refus sans `--yes`, purge agent/local, nettoyage des
+  shells ouverts au sync suivant) ;
 - attributs orthogonaux `-C` / `-Cx` ;
 - synchronisation automatique en `-c`, en script stdin et au prompt
   interactif (sans `PROMPT_COMMAND`) ;

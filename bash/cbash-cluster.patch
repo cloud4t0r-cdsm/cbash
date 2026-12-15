@@ -148,7 +148,7 @@ index bbf5d88..2617038 100644
        if (no_line_editing || (bash_input.type == st_stdin && parser_will_prompt ()))
  #endif
 diff --git a/shell.c b/shell.c
-index e59029c..850e032 100644
+index e59029c..c6e3217 100644
 --- a/shell.c
 +++ b/shell.c
 @@ -763,6 +763,9 @@ main (int argc, char **argv, char **env)
@@ -161,7 +161,7 @@ index e59029c..850e032 100644
  #if defined (ONESHOT)
        executing = shell_initialized = 1;
        run_one_command (command_execution_string);
-@@ -1907,6 +1910,42 @@ get_current_user_info (void)
+@@ -1907,6 +1910,43 @@ get_current_user_info (void)
      }
  }
  
@@ -173,7 +173,8 @@ index e59029c..850e032 100644
 +#if defined (HAVE_DLOPEN) && defined (HAVE_DLSYM)
 +  static int done = 0;
 +  static const char *names[] = {
-+    "shared_export", "shared_unset", "shared_status", "shared_list"
++    "shared_export", "shared_unset", "shared_status", "shared_list",
++    "shared_reset"
 +  };
 +  const char *paths[4];
 +  const char *env;
@@ -194,7 +195,7 @@ index e59029c..850e032 100644
 +    {
 +      if (access (paths[i], R_OK) == 0)
 +	{
-+	  (void) cbash_enable_builtins_from_file (paths[i], names, 4);
++	  (void) cbash_enable_builtins_from_file (paths[i], names, 5);
 +	  break;
 +	}
 +    }
@@ -204,7 +205,7 @@ index e59029c..850e032 100644
  /* Do whatever is necessary to initialize the shell.
     Put new initializations in here. */
  static void
-@@ -1984,6 +2023,8 @@ shell_initialize (void)
+@@ -1984,6 +2024,8 @@ shell_initialize (void)
    initialize_shell_options (privileged_mode||running_setuid);
    initialize_bashopts (privileged_mode||running_setuid);
  #endif

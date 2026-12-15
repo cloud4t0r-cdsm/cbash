@@ -12,7 +12,7 @@ import time
 
 MAGIC = 0x31425243
 VERSION = 1
-PING, SET, DEL, GET, LIST, STATUS = 1, 2, 3, 4, 5, 6
+PING, SET, DEL, GET, LIST, STATUS, RESET = 1, 2, 3, 4, 5, 6, 7
 HDR = struct.Struct("<IHHI")
 
 fails = 0
@@ -84,9 +84,10 @@ def stop_agent(proc):
 
 
 def parse_wire(wire):
-    magic, fmt, flags, budget, max_seen, count = struct.unpack_from("<4sHH IQ I", wire, 0)
-    assert magic == b"CBV1" and fmt == 1 and flags == 0
-    off = 24
+    magic, fmt, flags, budget, max_seen, count, _reset_version = \
+        struct.unpack_from("<4sHH IQ I Q", wire, 0)
+    assert magic == b"CBV2" and fmt == 2 and flags == 0 and len(wire) >= 48
+    off = 48
     entries = {}
     for _ in range(count):
         nlen, eflags, _res, vlen, version = struct.unpack_from("<BBHIQ", wire, off)
@@ -172,6 +173,17 @@ def main():
         vlen = struct.unpack_from("<I", body, 12)[0]
         ck(vlen == len(binv) and body[20:20 + vlen] == binv, "GET BIN binaire exact")
 
+        # RESET : marqueur LWW, table videe, max_seen avance de 6 a 7.
+        st, body = request(s, RESET)
+        ck(st == 0 and len(body) == 8 and struct.unpack("<Q", body)[0] == 7,
+           "RESET version 7")
+        st, body = request(s, STATUS)
+        ck(st == 0 and struct.unpack_from("<Q", body, 0)[0] == 7 and
+           struct.unpack_from("<Q", body, 8)[0] == 0,
+           "STATUS apres RESET (max_seen=7, count=0)")
+        st, _ = request(s, GET, pack_name("FOO"))
+        ck(st < 0, "GET FOO apres RESET -> introuvable")
+
         st, _ = request(s, 99)
         ck(st < 0, "type inconnu refuse")
 
@@ -195,18 +207,19 @@ def main():
         ck(rc == 0, "arret propre SIGTERM")
         ck(not os.path.exists(sock_path), "socket retire a l'arret")
 
-        # Budget serre : la premiere ecriture passe, la seconde est refusee.
+        # Budget serre : la premiere ecriture passe (84 o), la seconde est
+        # refusee (union 116 o > 100).
         sock2 = os.path.join(td, "small.sock")
-        proc3 = start_agent(binary, sock2, ("--budget", "60"))
-        ck(wait_socket(sock2), "agent budget 60 demarre")
+        proc3 = start_agent(binary, sock2, ("--budget", "100"))
+        ck(wait_socket(sock2), "agent budget 100 demarre")
         s2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s2.connect(sock2)
         st, _ = request(s2, SET, pack_name("A") + struct.pack("<I", 3) + b"abc")
-        ck(st == 0, "budget 60: A passe")
+        ck(st == 0, "budget 100: A passe")
         st, _ = request(s2, SET, pack_name("B") + struct.pack("<I", 1) + b"x")
-        ck(st < 0, "budget 60: B refuse")
+        ck(st < 0, "budget 100: B refuse")
         s2.close()
-        ck(stop_agent(proc3) == 0, "arret agent budget 60")
+        ck(stop_agent(proc3) == 0, "arret agent budget 100")
 
     if fails:
         print(f"test_agent : {fails} FAIL / {checks} assertions")

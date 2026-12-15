@@ -99,13 +99,13 @@ static void test_roundtrip(void) {
 }
 
 static void test_budget(void) {
-    /* 24 (header) + 32 (entrée) + 1 (nom "A") + 3 = 60. */
-    cbash_vars_t *v = cbash_vars_new(60);
+    /* 48 (header v2) + 32 (entrée) + 1 (nom "A") + 3 = 84. */
+    cbash_vars_t *v = cbash_vars_new(84);
     set_origin(v, 0x33);
     ck(cbash_vars_set(v, "A", "abc", 3, NULL) == CBASH_VARS_OK, "budget exact");
     unsigned char *b; size_t l;
     wire(v, &b, &l);
-    ck(l == 60, "taille wire exacte");
+    ck(l == 84, "taille wire exacte");
     free(b);
     ck(cbash_vars_set(v, "B", "x", 1, NULL) == CBASH_VARS_ERR_BUDGET, "budget depasse");
     ck(cbash_vars_count(v) == 1, "table inchangee apres ENOSPC");
@@ -265,25 +265,35 @@ static void test_malformed(void) {
     tmp[20] = 0xff; tmp[21] = 0xff; tmp[22] = 0xff; tmp[23] = 0x7f;
     expect_format_error(dst, tmp, len, "count incoherent");
 
+    /* reset_version > max_seen */
+    memcpy(tmp, buf, len);
+    tmp[24] = 0x03; /* max_seen vaut 2 */
+    expect_format_error(dst, tmp, len, "reset_version > max_seen");
+
+    /* reset_version nulle avec origine non nulle */
+    memcpy(tmp, buf, len);
+    tmp[32] = 0x01;
+    expect_format_error(dst, tmp, len, "reset zero avec origine");
+
     /* version 0 sur la premiere entree */
     memcpy(tmp, buf, len);
-    memset(tmp + 24 + 8, 0, 8);
+    memset(tmp + 48 + 8, 0, 8);
     expect_format_error(dst, tmp, len, "version nulle");
 
     /* version > max_seen */
     memcpy(tmp, buf, len);
-    tmp[24 + 8] = 0xff; /* max_seen vaut 2, entree 1 */
+    tmp[48 + 8] = 0xff; /* max_seen vaut 2, entree 1 */
     expect_format_error(dst, tmp, len, "version > max_seen");
 
     /* duplicate name : la 2e entree est triee apres la 1re (A puis B) */
     memcpy(tmp, buf, len);
-    size_t second_name = 24 + (32 + 1 + 1) + 32; /* header + 1re entree + fixed */
+    size_t second_name = 48 + (32 + 1 + 1) + 32; /* header + 1re entree + fixed */
     tmp[second_name] = 'A';
     expect_format_error(dst, tmp, len, "nom duplique");
 
     /* tombe avec valeur */
     memcpy(tmp, buf, len);
-    tmp[24 + 1] |= 0x01; /* flags de la 1re entree */
+    tmp[48 + 1] |= 0x01; /* flags de la 1re entree */
     expect_format_error(dst, tmp, len, "tombe avec valeur");
 
     free(tmp); free(buf);
@@ -291,9 +301,9 @@ static void test_malformed(void) {
 }
 
 static void test_merge_budget_atomic(void) {
-    /* Chaque table tient dans 80 o, mais l'union (92 o) non. */
-    cbash_vars_t *a = cbash_vars_new(80);
-    cbash_vars_t *b = cbash_vars_new(80);
+    /* Chaque table tient dans 100 o (82), mais l'union (116) non. */
+    cbash_vars_t *a = cbash_vars_new(100);
+    cbash_vars_t *b = cbash_vars_new(100);
     set_origin(a, 0x66);
     set_origin(b, 0x77);
     ck(cbash_vars_set(a, "A", "a", 1, NULL) == CBASH_VARS_OK, "merge budget: A");
@@ -323,6 +333,59 @@ static void test_merge_budget_mismatch(void) {
     cbash_vars_free(v); cbash_vars_free(dst);
 }
 
+static void test_reset(void) {
+    cbash_vars_t *a = cbash_vars_new(4096);
+    cbash_vars_t *b = cbash_vars_new(4096);
+    set_origin(a, 0x22);
+    set_origin(b, 0x11);
+    ck(cbash_vars_set(a, "K", "oldA", 4, NULL) == CBASH_VARS_OK, "reset: A set K");
+    ck(cbash_vars_set(b, "K", "oldB", 4, NULL) == CBASH_VARS_OK, "reset: B set K");
+    ck(cbash_vars_del(b, "T", NULL) == CBASH_VARS_OK, "reset: B tombe T");
+    uint64_t rv = 0;
+    ck(cbash_vars_reset(a, &rv) == CBASH_VARS_OK && rv == 2, "reset: A reset v2");
+    ck(cbash_vars_count(a) == 0 && cbash_vars_reset_version(a) == 2,
+       "reset: table vide et marqueur v2");
+    ck(cbash_vars_set(a, "AFTER", "ok", 2, NULL) == CBASH_VARS_OK, "reset: ecriture apres reset");
+    cbash_vars_entry_view_t e;
+    ck(cbash_vars_get(a, "K", &e) == CBASH_VARS_ERR_NOTFOUND, "reset: K efface");
+    ck(cbash_vars_get(a, "T", &e) == CBASH_VARS_ERR_NOTFOUND, "reset: tombe T effacee");
+
+    /* Le reset local gagne contre les anciennes entrees du pair. */
+    merge_wire(a, b, 4096);
+    expect_value(a, "AFTER", "ok", 2, 0);
+    ck(cbash_vars_get(a, "K", &e) == CBASH_VARS_ERR_NOTFOUND,
+       "reset: vieille valeur distante ignoree");
+    ck(cbash_vars_get(a, "T", &e) == CBASH_VARS_ERR_NOTFOUND,
+       "reset: vieille tombe distante ignoree");
+
+    /* Le pair en retard adopte le reset et repart de la table gagnante. */
+    merge_wire(b, a, 4096);
+    expect_value(b, "AFTER", "ok", 2, 0);
+    ck(cbash_vars_get(b, "K", &e) == CBASH_VARS_ERR_NOTFOUND,
+       "reset: pair remplace sa table");
+    ck(cbash_vars_get(b, "T", &e) == CBASH_VARS_ERR_NOTFOUND,
+       "reset: pair perd sa tombe");
+    ck(cbash_vars_reset_version(b) == 2, "reset: marqueur propage");
+    cbash_vars_free(a); cbash_vars_free(b);
+
+    /* Resets concurrents : (version, origine) departage de facon deterministe. */
+    a = cbash_vars_new(4096);
+    b = cbash_vars_new(4096);
+    set_origin(a, 0x22);
+    set_origin(b, 0x11);
+    ck(cbash_vars_reset(a, &rv) == CBASH_VARS_OK && rv == 1, "reset concurrent: A");
+    ck(cbash_vars_reset(b, &rv) == CBASH_VARS_OK && rv == 1, "reset concurrent: B");
+    merge_wire(a, b, 4096);
+    merge_wire(b, a, 4096);
+    ck(cbash_vars_reset_version(a) == 1 && cbash_vars_reset_version(b) == 1,
+       "reset concurrent: version identique");
+    unsigned char *ba; size_t la; unsigned char *bb; size_t lb;
+    wire(a, &ba, &la); wire(b, &bb, &lb);
+    ck(la == lb && memcmp(ba, bb, la) == 0, "reset concurrent: convergence");
+    free(ba); free(bb);
+    cbash_vars_free(a); cbash_vars_free(b);
+}
+
 int main(void) {
     test_basics();
     test_roundtrip();
@@ -333,6 +396,7 @@ int main(void) {
     test_malformed();
     test_merge_budget_atomic();
     test_merge_budget_mismatch();
+    test_reset();
     if (fails) {
         printf("test_vars : %d FAIL / %d assertions\n", fails, checks);
         return 1;

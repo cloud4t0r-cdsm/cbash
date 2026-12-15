@@ -344,6 +344,27 @@ static int handle_request(int cfd, agent_state_t *st,
             free(buf);
             break;
         }
+        case CBASH_RPC_RESET: {
+            if (len != 0) { status = CBASH_RPC_ERR_PROTO; break; }
+            uint64_t version = 0;
+            int lrc = local_write_begin(st);
+            if (lrc != CBASH_VARS_OK) { status = lrc; break; }
+            status = cbash_vars_reset(st->vars, &version);
+            if (status == CBASH_VARS_OK) {
+                int wrc = sync_shm_locked(st);
+                if (wrc != CBASH_VARS_OK) {
+                    logmsg("cdsm-agent: ecriture SHM apres RESET impossible: %s",
+                           cbash_vars_strerror(wrc));
+                    status = wrc;
+                }
+            }
+            local_write_end(st);
+            if (status == CBASH_VARS_OK) {
+                cbr_put_le64(extra, version);
+                elen = 8;
+            }
+            break;
+        }
         case CBASH_RPC_LIST: {
             if (len != 0) { status = CBASH_RPC_ERR_PROTO; break; }
             unsigned char *wire = NULL;
@@ -514,7 +535,7 @@ int main(int argc, char **argv) {
             case 'b': {
                 char *end = NULL;
                 unsigned long v = strtoul(optarg, &end, 10);
-                if (!end || *end != '\0' || v < 24 || v > UINT32_MAX) {
+                if (!end || *end != '\0' || v < 48 || v > UINT32_MAX) {
                     logmsg("cdsm-agent: budget invalide: %s", optarg);
                     return 2;
                 }
@@ -551,7 +572,7 @@ int main(int argc, char **argv) {
         if (be && *be) {
             char *end = NULL;
             unsigned long v = strtoul(be, &end, 10);
-            if (!end || *end != '\0' || v < 24 || v > UINT32_MAX) {
+            if (!end || *end != '\0' || v < 48 || v > UINT32_MAX) {
                 logmsg("cdsm-agent: CBASH_BUDGET invalide: %s", be);
                 return 2;
             }

@@ -34,7 +34,8 @@ Le patch ajoute :
   de haut niveau non interactive (`reader_loop`, `-c`).
 
 `sharedvars.so` propage automatiquement `declare -C FOO=bar`, `FOO=...` et
-`unset FOO` vers l'agent ; les variables distantes sont appliquées avant la
+`unset FOO` vers l'agent et expose `shared_export`, `shared_unset`,
+`shared_status`, `shared_list`, `shared_reset --yes` ; les variables distantes sont appliquées avant la
 commande suivante. `shared_sync` et `shared_get` n'existent pas dans cbash.
 
 Licence : GPLv3 (comme le reste du dépôt cbash).

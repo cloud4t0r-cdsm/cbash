@@ -218,3 +218,15 @@ int cbash_rpc_status(int fd, uint64_t *max_seen, uint64_t *count, uint32_t *budg
     free(body);
     return 0;
 }
+
+int cbash_rpc_reset(int fd, uint64_t *out_version) {
+    unsigned char *body = NULL;
+    uint32_t blen = 0;
+    int rc = rpc_call(fd, CBASH_RPC_RESET, NULL, 0, &body, &blen);
+    if (rc == 0) {
+        if (!body || blen != 8) rc = CBASH_RPC_ERR_PROTO;
+        else if (out_version) *out_version = cbr_get_le64(body);
+    }
+    free(body);
+    return rc;
+}

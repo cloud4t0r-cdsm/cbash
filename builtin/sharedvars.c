@@ -31,6 +31,37 @@ static const char *agent_socket(void) {
     return (p && *p) ? p : NULL;
 }
 
+#ifdef CBASH_CLUSTER_ATTR
+/* Hook appelé par le bash patché pour toute affectation/unset d'une variable
+   portant l'attribut cluster (declare -C). */
+static void sharedvars_var_hook(int kind, const char *name, const char *value) {
+    const char *sock = agent_socket();
+    if (!sock || !name) return;
+    int fd = cbash_rpc_connect(sock);
+    if (fd < 0) {
+        fprintf(stderr, "sharedvars: agent injoignable sur %s\n", sock);
+        return;
+    }
+    int st;
+    if (kind == CBASH_VAR_SET)
+        st = cbash_rpc_set(fd, name, value ? value : "",
+                           value ? strlen(value) : 0, NULL);
+    else
+        st = cbash_rpc_del(fd, name, NULL);
+    if (st != 0)
+        fprintf(stderr, "sharedvars: %s %s: %s\n", name,
+                kind == CBASH_VAR_SET ? "SET" : "UNSET",
+                cbash_vars_strerror(st));
+    cbash_rpc_close(fd);
+}
+
+extern void cbash_set_var_hook(cbash_var_hook_t fn);
+__attribute__((constructor))
+static void sharedvars_install_hook(void) {
+    cbash_set_var_hook(sharedvars_var_hook);
+}
+#endif
+
 static int apply_local(const char *name, const char *value) {
     SHELL_VAR *v = bind_variable(name, value, 0);
     if (!v) {
@@ -38,6 +69,12 @@ static int apply_local(const char *name, const char *value) {
         return EXECUTION_FAILURE;
     }
     set_auto_export(v);
+#ifdef CBASH_CLUSTER_ATTR
+    /* Marquée APRÈS le bind initial : l'appel initial à shared_export ne
+       déclenche pas le hook (sinon double SET). Les affectations ultérieures
+       FOO=... passent par le hook du bash patché. */
+    VSETATTR(v, att_cluster);
+#endif
     return EXECUTION_SUCCESS;
 }
 
@@ -144,6 +181,12 @@ int shared_unset_builtin(WORD_LIST *list) {
         builtin_error("shared_unset %s: %s", list->word->word, cbash_vars_strerror(st));
         return EXECUTION_FAILURE;
     }
+#ifdef CBASH_CLUSTER_ATTR
+    {
+        SHELL_VAR *v = find_variable(list->word->word);
+        if (v) VUNSETATTR(v, att_cluster); /* évite un second DEL via hook */
+    }
+#endif
     (void)unbind_variable(list->word->word);
     maybe_make_export_env();
     return EXECUTION_SUCCESS;

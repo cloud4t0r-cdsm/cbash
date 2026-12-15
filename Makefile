@@ -23,7 +23,7 @@ DATADIR  ?= $(PREFIX)/share
 SYSTEMD_UNIT_DIR ?= /etc/systemd/system
 DESTDIR  ?=
 
-.PHONY: all check check-all check-asan check-agent check-builtin check-transport check-socket \
+.PHONY: all check check-all check-m4 check-asan check-agent check-builtin check-transport check-socket \
 	install install-systemd clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
@@ -68,6 +68,13 @@ check-transport: $(AGENT) $(BUILTIN) tests/test_transport.py tests/test_agent.py
 
 check-socket: $(AGENT) $(BUILTIN) tests/test_socket_activation.sh
 	bash tests/test_socket_activation.sh ./$(AGENT) $(abspath $(BUILTIN))
+
+check-m4: $(AGENT) tests/test_m4_patch.sh
+	@if [ -z "$(M4_BASH)" ] || [ -z "$(M4_SHAREDVARS)" ]; then \
+		echo "check-m4: SKIP (M4_BASH=... M4_SHAREDVARS=... requis)"; \
+	else \
+		bash tests/test_m4_patch.sh "$(M4_BASH)" "$(M4_SHAREDVARS)" ./$(AGENT); \
+	fi
 
 check-all: check check-asan check-agent check-builtin check-socket check-transport
 

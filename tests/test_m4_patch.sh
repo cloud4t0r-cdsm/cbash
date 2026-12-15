@@ -1,0 +1,82 @@
+#!/bin/bash
+# test_m4_patch.sh — attribut declare -C + hook dans bash patché.
+# shellcheck disable=SC2016,SC2329
+set -u
+
+BASH_BIN=${1:?chemin bash patché}
+SHAREDVARS=${2:?chemin sharedvars.so compilé pour bash patché}
+AGENT=${3:?chemin cdsm-agent}
+TMP=$(mktemp -d /tmp/cbash-m4.XXXXXX)
+SOCK="$TMP/agent.sock"
+LOG="$TMP/agent.log"
+PID=""
+fails=0
+checks=0
+
+ck() {
+    checks=$((checks + 1))
+    if [ "$1" -ne 0 ]; then
+        echo "FAIL: $2"
+        fails=$((fails + 1))
+    fi
+}
+
+cleanup() {
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+        kill "$PID" 2>/dev/null || true
+        wait "$PID" 2>/dev/null || true
+    fi
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+"$AGENT" --socket "$SOCK" >"$LOG" 2>&1 &
+PID=$!
+for _ in $(seq 1 100); do
+    [ -S "$SOCK" ] && break
+    sleep 0.05
+done
+if [ ! -S "$SOCK" ]; then
+    echo "FAIL: socket agent non cree"
+    cat "$LOG"
+    exit 1
+fi
+
+run_bash() {
+    CBASH_SOCKET="$SOCK" "$BASH_BIN" --noprofile --norc -c \
+        "for b in shared_export shared_sync shared_get shared_unset shared_status shared_list; do enable -f '$SHAREDVARS' \"\$b\" || exit 90; done; $1"
+}
+
+out=$(run_bash 'declare -C FOO=bar; shared_get FOO') || true
+ck "$( [ "$out" = "bar" ] && echo 0 || echo 1 )" "declare -C declenche le hook SET"
+
+out=$(run_bash 'declare -C FOO=bar; declare -p FOO') || true
+ck "$( printf '%s' "$out" | grep -q 'declare -C FOO="bar"' && echo 0 || echo 1 )" "declare -p affiche C"
+
+out=$(run_bash 'declare -C FOO=bar; FOO=baz; shared_get FOO') || true
+ck "$( [ "$out" = "baz" ] && echo 0 || echo 1 )" "affectation FOO=... declenche SET"
+
+out=$(run_bash 'declare -C FOO=bar; unset FOO; shared_get FOO') 2>/dev/null || true
+ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "unset FOO declenche UNSET"
+
+out=$(run_bash 'shared_export AUTO=init; AUTO=changed; shared_get AUTO') || true
+ck "$( [ "$out" = "changed" ] && echo 0 || echo 1 )" "variable shared_export marquee cluster propage"
+
+if run_bash 'declare -C -a ARR=(a b)' >/dev/null 2>"$TMP/err"; then
+    ck 1 "declare -C -a doit echouer"
+else
+    ck 0 "declare -C -a refuse"
+    grep -q 'cluster variables must be plain scalar' "$TMP/err" || ck 1 "message refus tableau"
+fi
+
+kill "$PID" 2>/dev/null || true
+wait "$PID" 2>/dev/null || true
+PID=""
+
+if [ "$fails" -ne 0 ]; then
+    echo "test_m4_patch : $fails FAIL / $checks assertions"
+    cat "$LOG"
+    exit 1
+fi
+echo "test_m4_patch : PASS ($checks assertions)"
+exit 0

@@ -22,7 +22,7 @@
  #if defined (CASEMOD_ATTRS)
  #  if defined (CASEMOD_CAPCASE)
  	 case 'c':
-@@ -962,6 +965,17 @@
+@@ -962,6 +965,18 @@
  	var = convert_var_to_array (var);
  #endif /* ARRAY_VARS */
  
@@ -34,6 +34,7 @@
 +	    {
 +	      builtin_error (_("%s: cluster variables must be plain scalar variables"), name_cell (var));
 +	      flags_on &= ~att_cluster;
++	      any_failed++;
 +	    }
 +	}
 +
@@ -126,7 +127,7 @@
  
  #define	attmask_int	0x00ff000
  
-@@ -156,12 +157,20 @@
+@@ -156,12 +157,21 @@
  #define lowercase_p(var)	((((var)->attributes) & (att_lowercase)))
  #define capcase_p(var)		((((var)->attributes) & (att_capcase)))
  #define nameref_p(var)		((((var)->attributes) & (att_nameref)))
@@ -139,6 +140,7 @@
  #define specialvar_p(var)	((((var)->attributes) & (att_special)))
 +#define cluster_p(var)		((((var)->attributes) & (att_cluster)))
 +
++#define CBASH_CLUSTER_ATTR 1
 +#define CBASH_VAR_SET 1
 +#define CBASH_VAR_UNSET 2
 +

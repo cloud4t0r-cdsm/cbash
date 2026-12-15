@@ -1,7 +1,7 @@
 # libcdsm — conception M4 : attribut cluster dans bash
 
-**Statut : prototype de patch testé, plan figé avant intégration du builtin.**
-Rédigé le 2026-12-15.
+**Statut : prototype de patch + hook builtin validés de bout en bout.**
+Rédigé le 2026-12-15 ; validation `check-m4` 6/6 ajoutée.
 
 ## 1. Objectif
 
@@ -89,15 +89,29 @@ Le patch est volontairement **minimal** : pas d'appel réseau, pas de threads,
 pas de liaison directe à l'agent. Il laisse au builtin le soin de faire le
 pont RPC.
 
-## 6. Étapes suivantes
+## 6. État de l'intégration builtin (2026-12-15)
 
-1. Étendre `sharedvars.so` pour installer le hook et gérer les variables
-   `att_cluster`.
-2. Ajouter un test harnais qui :
-   - charge le builtin dans le bash patché ;
-   - `declare -C FOO=bar` ;
-   - observe le hook SET/UNSET via un fichier de trace ;
-   - vérifie que `shared_export`/`shared_sync` continuent de fonctionner.
-3. Décider si `declare -C` doit automatiquement marquer `att_exported`.
+- `sharedvars.c` compile avec le bash patché (`CBASH_CLUSTER_ATTR` défini par
+  `variables.h` patché) et installe le hook via un constructeur du `.so`.
+- Le hook envoie `SET`/`UNSET` à l'agent via le client RPC existant.
+- `shared_export` et `shared_sync` posent `att_cluster` **après** le bind
+  initial pour éviter un double SET ; `shared_unset` retire l'attribut avant
+  `unbind_variable` pour éviter un double DEL.
+- `make check-m4 M4_BASH=/chemin/bash M4_SHAREDVARS=/chemin/sharedvars.so`
+  passe **6 assertions** :
+  - `declare -C FOO=bar` déclenche SET et `declare -p` affiche `C` ;
+  - `FOO=baz` propage ;
+  - `unset FOO` propage UNSET ;
+  - une variable `shared_export` réaffectée propage ;
+  - `declare -C -a ARR=(a b)` est refusé.
+
+## 7. Étapes suivantes
+
+1. Décider si `declare -C` doit automatiquement marquer `att_exported`
+   (aujourd'hui `shared_export` l'ajoute, `declare -C` seul non).
+2. Ajouter le test `check-m4` dans la CI dédiée si un job construit bash
+   patché (nécessite la source Savannah + patchlevels).
+3. Éventuellement, hook de prompt interne ou fonction `shared_sync` déjà
+   suffisante via `PROMPT_COMMAND`.
 4. Ensuite seulement, envisager un fork/sous-module si le patch devient
    volumineux ou si l'on veut suivre le dépôt amont en branche.

@@ -21,6 +21,11 @@ make -j4
 
 Le patch minimal ajoute l'attribut `att_cluster`, l'option `declare -C`,
 l'affichage `declare -p C` et un hook `cbash_set_var_hook()` que le builtin
-pourra installer. `-c` reste l'attribut `att_capcase` de bash.
+installe au chargement. `-c` reste l'attribut `att_capcase` de bash.
+
+Le builtin `sharedvars.so` compilé contre ces en-têtes (macro
+`CBASH_CLUSTER_ATTR`) propage automatiquement `declare -C FOO=bar`,
+`FOO=...` et `unset FOO` vers l'agent. Test :
+`make check-m4 M4_BASH=... M4_SHAREDVARS=...`.
 
 Licence : GPLv3 (comme le reste du dépôt cbash).

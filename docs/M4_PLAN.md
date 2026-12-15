@@ -96,14 +96,20 @@ pont RPC.
   dépendre de `PROMPT_COMMAND`. Une garde `applying_remote` empêche le hook
   SET de renvoyer les valeurs reçues vers l'agent.
 - `make check-m4 M4_BASH=/chemin/bash M4_SHAREDVARS=/chemin/sharedvars.so`
-  passe **9 assertions** :
+  passe **11 assertions** :
   - `declare -C FOO=bar` déclenche SET et `declare -p` affiche `C` ;
   - `FOO=baz` propage ;
   - `unset FOO` propage UNSET ;
   - une variable `shared_export` réaffectée propage ;
   - `declare -C` n'exporte pas, `declare -Cx` exporte ;
   - le hook de prompt synchronise avant la commande suivante ;
+  - un sous-shell hérite de l'attribut et propage ;
+  - `declare +C` retire l'attribut et coupe la propagation ;
   - `declare -C -a ARR=(a b)` est refusé.
+- **Fonctions** : `declare -C`/`local -C` dans une fonction crée une variable
+  locale partagée dont les affectations propagent ; l'agent conserve la
+  dernière valeur après retour. Pour une variable globale, utiliser
+  `declare -g -C`. Comportement documenté plutôt que restreint.
 
 ## 7. Décision : attributs orthogonaux
 

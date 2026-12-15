@@ -77,6 +77,14 @@ out=$(printf "enable -f '%s' shared_export\necho SYNC1=\$REMOTE\nexit\n" "$SHARE
 ck "$( printf '%s\n' "$out" | grep -q '^SYNC1=fromagent$' && echo 0 || echo 1 )" \
    "hook de prompt synchronise avant la commande"
 
+# Sous-shell : hérite de l'attribut et propage.
+out=$(run_bash 'declare -C G=one; ( G=sub ); shared_get G') || true
+ck "$( [ "$out" = "sub" ] && echo 0 || echo 1 )" "sous-shell herite et propage"
+
+# declare +C retire l'attribut cluster : plus de propagation.
+out=$(run_bash 'declare -C G=one; declare +C G; G=unshared; shared_get G') || true
+ck "$( [ "$out" = "one" ] && echo 0 || echo 1 )" "declare +C coupe la propagation"
+
 if run_bash 'declare -C -a ARR=(a b)' >/dev/null 2>"$TMP/err"; then
     ck 1 "declare -C -a doit echouer"
 else

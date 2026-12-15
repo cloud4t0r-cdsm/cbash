@@ -69,6 +69,14 @@ ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "declare -C seul n'exporte pas dans 
 out=$(run_bash 'declare -Cx EXP=one; env | grep "^EXP=one$"') || true
 ck "$( [ "$out" = "EXP=one" ] && echo 0 || echo 1 )" "declare -Cx exporte dans env"
 
+# Hook de prompt : sans shared_sync ni PROMPT_COMMAND, le bash interactif
+# patché synchronise avant la commande suivante.
+run_bash 'shared_export REMOTE=fromagent' >/dev/null || true
+out=$(printf "enable -f '%s' shared_export\necho SYNC1=\$REMOTE\nexit\n" "$SHAREDVARS" | \
+    CBASH_SOCKET="$SOCK" "$BASH_BIN" --noprofile --norc -i 2>/dev/null) || true
+ck "$( printf '%s\n' "$out" | grep -q '^SYNC1=fromagent$' && echo 0 || echo 1 )" \
+   "hook de prompt synchronise avant la commande"
+
 if run_bash 'declare -C -a ARR=(a b)' >/dev/null 2>"$TMP/err"; then
     ck 1 "declare -C -a doit echouer"
 else

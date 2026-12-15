@@ -59,9 +59,10 @@ Le patch minimal compile (`bash` produit, 4.6 Mio) sur la base Savannah
 - Le builtin installera ce hook au `enable -f` et enverra les SET/UNSET à
   l'agent. Pour la v1, `declare -C` est un attribut simple : il ne crée pas
   encore la variable partagée lui-même.
-- La synchronisation des valeurs distantes vers le shell reste, pour l'instant,
-  via `shared_sync` / `PROMPT_COMMAND` (déjà en place). Un hook de prompt n'est
-  pas nécessaire au premier jalon.
+- La synchronisation des valeurs distantes utilise désormais un **hook de
+  prompt interne** (`cbash_run_prompt_hook` dans `parse_command`), qui appelle
+  le pull du builtin avant chaque invite ; `shared_sync`/`PROMPT_COMMAND`
+  reste disponible mais n'est plus requis.
 
 ## 4. Points de branchement vérifiés dans bash 5.3.15
 
@@ -97,12 +98,19 @@ pont RPC.
 - `shared_export` et `shared_sync` posent `att_cluster` **après** le bind
   initial pour éviter un double SET ; `shared_unset` retire l'attribut avant
   `unbind_variable` pour éviter un double DEL.
+- **Hook de prompt interne** : `parse_command` appelle `cbash_run_prompt_hook()`
+  avant `PROMPT_COMMAND` ; le builtin y branche `do_sync(1)` (pull silencieux),
+  donc les variables distantes sont appliquées avant chaque invite sans
+  dépendre de `PROMPT_COMMAND`. Une garde `applying_remote` empêche le hook
+  SET de renvoyer les valeurs reçues vers l'agent.
 - `make check-m4 M4_BASH=/chemin/bash M4_SHAREDVARS=/chemin/sharedvars.so`
-  passe **6 assertions** :
+  passe **9 assertions** :
   - `declare -C FOO=bar` déclenche SET et `declare -p` affiche `C` ;
   - `FOO=baz` propage ;
   - `unset FOO` propage UNSET ;
   - une variable `shared_export` réaffectée propage ;
+  - `declare -C` n'exporte pas, `declare -Cx` exporte ;
+  - le hook de prompt synchronise avant la commande suivante ;
   - `declare -C -a ARR=(a b)` est refusé.
 
 ## 7. Décision : attributs orthogonaux
@@ -118,7 +126,5 @@ de `env`, `declare -Cx EXP=one` y est présent.
 
 1. Ajouter le test `check-m4` dans la CI dédiée si un job construit bash
    patché (nécessite la source Savannah + patchlevels).
-2. Éventuellement, hook de prompt interne ou fonction `shared_sync` déjà
-   suffisante via `PROMPT_COMMAND`.
-3. Ensuite seulement, envisager un fork/sous-module si le patch devient
+2. Ensuite seulement, envisager un fork/sous-module si le patch devient
    volumineux ou si l'on veut suivre le dépôt amont en branche.

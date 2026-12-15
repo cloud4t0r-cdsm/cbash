@@ -31,10 +31,15 @@ static const char *agent_socket(void) {
     return (p && *p) ? p : NULL;
 }
 
+static int applying_remote = 0;
+
 #ifdef CBASH_CLUSTER_ATTR
+static int do_sync(int quiet);
+
 /* Hook appelé par le bash patché pour toute affectation/unset d'une variable
    portant l'attribut cluster (declare -C). */
 static void sharedvars_var_hook(int kind, const char *name, const char *value) {
+    if (applying_remote) return;
     const char *sock = agent_socket();
     if (!sock || !name) return;
     int fd = cbash_rpc_connect(sock);
@@ -55,16 +60,25 @@ static void sharedvars_var_hook(int kind, const char *name, const char *value) {
     cbash_rpc_close(fd);
 }
 
+static void sharedvars_prompt_hook(void) {
+    if (!agent_socket()) return;
+    (void)do_sync(1);
+}
+
 extern void cbash_set_var_hook(cbash_var_hook_t fn);
+extern void cbash_set_prompt_hook(cbash_prompt_hook_t fn);
 __attribute__((constructor))
 static void sharedvars_install_hook(void) {
     cbash_set_var_hook(sharedvars_var_hook);
+    cbash_set_prompt_hook(sharedvars_prompt_hook);
 }
 #endif
 
 static int apply_local(const char *name, const char *value) {
+    applying_remote++;
     SHELL_VAR *v = bind_variable(name, value, 0);
     if (!v) {
+        applying_remote--;
         builtin_error("impossible de definir la variable locale %s", name);
         return EXECUTION_FAILURE;
     }
@@ -75,6 +89,7 @@ static int apply_local(const char *name, const char *value) {
        FOO=... passent par le hook du bash patché. */
     VSETATTR(v, att_cluster);
 #endif
+    applying_remote--;
     return EXECUTION_SUCCESS;
 }
 
@@ -265,25 +280,21 @@ int shared_list_builtin(WORD_LIST *list) {
     return EXECUTION_SUCCESS;
 }
 
-int shared_sync_builtin(WORD_LIST *list) {
-    if (list) {
-        builtin_error("usage: shared_sync");
-        return EXECUTION_FAILURE;
-    }
+static int do_sync(int quiet) {
     const char *sock = agent_socket();
     if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        if (!quiet) builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);
     if (fd < 0) {
-        builtin_error("connexion a l'agent impossible sur %s", sock);
+        if (!quiet) builtin_error("connexion a l'agent impossible sur %s", sock);
         return EXECUTION_FAILURE;
     }
     uint32_t budget = 0;
     int st = cbash_rpc_status(fd, NULL, NULL, &budget);
     if (st != 0) {
-        builtin_error("shared_sync: statut agent: %s", cbash_vars_strerror(st));
+        if (!quiet) builtin_error("shared_sync: statut agent: %s", cbash_vars_strerror(st));
         cbash_rpc_close(fd);
         return EXECUTION_FAILURE;
     }
@@ -292,7 +303,7 @@ int shared_sync_builtin(WORD_LIST *list) {
     st = cbash_rpc_list(fd, &wire, &wlen);
     cbash_rpc_close(fd);
     if (st != 0) {
-        builtin_error("shared_sync: liste agent: %s", cbash_vars_strerror(st));
+        if (!quiet) builtin_error("shared_sync: liste agent: %s", cbash_vars_strerror(st));
         free(wire);
         return EXECUTION_FAILURE;
     }
@@ -300,11 +311,12 @@ int shared_sync_builtin(WORD_LIST *list) {
     st = cbash_vars_deserialize(wire, wlen, budget, &remote);
     free(wire);
     if (st != 0) {
-        builtin_error("shared_sync: table invalide: %s", cbash_vars_strerror(st));
+        if (!quiet) builtin_error("shared_sync: table invalide: %s", cbash_vars_strerror(st));
         return EXECUTION_FAILURE;
     }
 
     int rc = EXECUTION_SUCCESS;
+    applying_remote++;
     for (size_t i = 0; i < cbash_vars_count(remote); i++) {
         cbash_vars_entry_view_t e;
         if (cbash_vars_at(remote, i, &e) != 0) continue;
@@ -320,9 +332,18 @@ int shared_sync_builtin(WORD_LIST *list) {
             if (apply_local(e.name, "") != EXECUTION_SUCCESS) rc = EXECUTION_FAILURE;
         }
     }
+    applying_remote--;
     maybe_make_export_env();
     cbash_vars_free(remote);
     return rc;
+}
+
+int shared_sync_builtin(WORD_LIST *list) {
+    if (list) {
+        builtin_error("usage: shared_sync");
+        return EXECUTION_FAILURE;
+    }
+    return do_sync(0);
 }
 
 static char *shared_export_doc[] = {

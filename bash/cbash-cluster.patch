@@ -53,9 +53,27 @@
      }
    else
      {
+--- a/eval.c
++++ b/eval.c
+@@ -43,6 +43,7 @@
+ 
+ #include "input.h"
+ #include "execute_cmd.h"
++#include "variables.h"
+ 
+ #if defined (HISTORY)
+ #  include "bashhist.h"
+@@ -354,6 +355,7 @@
+ #if defined (JOB_CONTROL)
+       notify_and_cleanup (-1);
+ #endif
++      cbash_run_prompt_hook ();
+ #if defined (READLINE)
+       if (no_line_editing || (bash_input.type == st_stdin && parser_will_prompt ()))
+ #endif
 --- a/variables.c
 +++ b/variables.c
-@@ -3047,6 +3047,23 @@
+@@ -3047,6 +3047,38 @@
    return entry;
  }
  
@@ -69,6 +87,21 @@
 +  cbash_var_hook = fn;
 +}
 +
++static cbash_prompt_hook_t cbash_prompt_hook;
++
++void
++cbash_set_prompt_hook (cbash_prompt_hook_t fn)
++{
++  cbash_prompt_hook = fn;
++}
++
++void
++cbash_run_prompt_hook (void)
++{
++  if (cbash_prompt_hook)
++    cbash_prompt_hook ();
++}
++
 +static void
 +cbash_notify (int kind, const char *name, const char *value)
 +{
@@ -79,7 +112,7 @@
  /* Bind a variable NAME to VALUE in the HASH_TABLE TABLE, which may be the
     temporary environment (but usually is not).  HFLAGS controls how NAME
     is looked up in TABLE; AFLAGS controls how VALUE is assigned */
-@@ -3214,6 +3231,9 @@
+@@ -3214,6 +3246,9 @@
    if (exported_p (entry))
      array_needs_making = 1;
  
@@ -89,7 +122,7 @@
    return (entry);
  }
  	
-@@ -3369,6 +3389,9 @@
+@@ -3369,6 +3404,9 @@
    if (exported_p (var))
      array_needs_making = 1;
  
@@ -99,7 +132,7 @@
    return (var);
  }
  
-@@ -3792,6 +3815,8 @@
+@@ -3792,6 +3830,8 @@
  
    v = var_lookup (name, shell_variables);
    nv = (v && nameref_p (v)) ? find_variable_nameref (v) : (SHELL_VAR *)NULL;
@@ -127,7 +160,7 @@
  
  #define	attmask_int	0x00ff000
  
-@@ -156,12 +157,21 @@
+@@ -156,12 +157,25 @@
  #define lowercase_p(var)	((((var)->attributes) & (att_lowercase)))
  #define capcase_p(var)		((((var)->attributes) & (att_capcase)))
  #define nameref_p(var)		((((var)->attributes) & (att_nameref)))
@@ -146,6 +179,10 @@
 +
 +typedef void (*cbash_var_hook_t)(int kind, const char *name, const char *value);
 +extern void cbash_set_var_hook (cbash_var_hook_t fn);
++
++typedef void (*cbash_prompt_hook_t)(void);
++extern void cbash_set_prompt_hook (cbash_prompt_hook_t fn);
++extern void cbash_run_prompt_hook (void);
  #define nofree_p(var)		((((var)->attributes) & (att_nofree)))
  #define regen_p(var)		((((var)->attributes) & (att_regenerate)))
  

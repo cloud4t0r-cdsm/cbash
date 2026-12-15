@@ -15,26 +15,17 @@ après validation du comportement d'attribution/unset.
 
 ## 2. Base de travail
 
-- Sources : dépôt Savannah `bash.git`.
-- Base : tag **`bash-5.3`** + patchlevels **1..15**.
-- Patchlevel 10 ne modifie que `configure~`, absent du dépôt git : appliquer
-  `filterdiff -x 'configure~'` sur ce patch, puis les patchlevels 11..15.
-- Le patch cbash s'applique ensuite avec `patch -p1`.
+- Sources : dépôt Savannah `bash.git`, tag **`bash-5.3`**.
+- Patchs officiels GNU `bash53-001..015` (`patch -p0`) depuis
+  `https://ftp.gnu.org/gnu/bash/bash-5.3-patches/` (appliqués proprement sur
+  le tag Savannah).
+- Patch cbash `bash/cbash-cluster.patch` appliqué ensuite avec `patch -p1`.
+- Script reproductible : `bash/build_patched.sh` (clone, patchs, build bash
+  et `sharedvars.so` patché ; sort `M4_BASH` et `M4_SHAREDVARS` dans
+  `/tmp/cbash-m4/paths.env`).
 
-Clone/validation vérifiés :
-
-```sh
-git clone --depth 1 --branch bash-5.3 \
-  https://git.savannah.gnu.org/git/bash.git bash-sav53
-cd bash-sav53
-for p in ../src/bash-5.3-patch-{1..9}.patch; do patch -p1 < "$p"; done
-filterdiff -x 'configure~' ../src/bash-5.3-patch-10.patch | patch -p1
-for p in ../src/bash-5.3-patch-{11..15}.patch; do patch -p1 < "$p"; done
-patch -p1 < ../bash/cbash-cluster.patch
-./configure --with-bash-malloc=no
-make -j4
-```
-
+Validation : `sh bash/build_patched.sh` puis
+`make check-m4 M4_BASH=... M4_SHAREDVARS=...` → **9 assertions PASS**.
 Le patch minimal compile (`bash` produit, 4.6 Mio) sur la base Savannah
 5.3.15. Il est stocké dans `bash/cbash-cluster.patch`.
 

@@ -95,11 +95,13 @@ little-endian. Une tombe a `flags=1` et `value_len=0`.
 
 ## CI GitLab
 
-`.gitlab-ci.yml` définit trois jobs : `build-job`, `unit-test-job`
-(`make check`, `make check-asan`) et `integration-job` (`check-agent`,
-`check-builtin`, `check-socket`, `check-transport`). Chaque job clone
-`cdsm/libcdsm` via `CI_JOB_TOKEN` (allowlist du projet libcdsm), l'installe
-dans un répertoire de job puis compile `cbash` avec `CDSM_DIR=...`.
+`.gitlab-ci.yml` définit quatre jobs : `build-job`, `unit-test-job`
+(`make check`, `make check-asan`), `integration-job` (`check-agent`,
+`check-builtin`, `check-socket`, `check-transport`) et `m4-bash-patch-job`
+(construit bash patché depuis Savannah + patchs GNU, puis `make check-m4`).
+Chaque job clone `cdsm/libcdsm` via `CI_JOB_TOKEN` (allowlist du projet
+libcdsm), l'installe dans un répertoire de job puis compile `cbash` avec
+`CDSM_DIR=...`.
 
 Pipelines **293** (`b98487c`), **297** (`1522b17`) et **299** (`ea27c71`) :
 **success 3/3** — build OK, `test_vars` 367 assertions normal + ASan,

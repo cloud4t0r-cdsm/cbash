@@ -52,3 +52,16 @@ integration-job:
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+m4-bash-patch-job:
+  stage: test
+  script:
+    - make CDSM_DIR="$LIBDSM_DIR"
+    - sh bash/build_patched.sh
+    - . /tmp/cbash-m4/paths.env
+    - make CDSM_DIR="$LIBDSM_DIR" check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
+  tags:
+    - docker
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"

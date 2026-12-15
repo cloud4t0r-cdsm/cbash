@@ -7,17 +7,18 @@ applique les patchlevels 1..15 et le patch minimal
 
 ## Base testée
 
+Méthode reproductible (patchs officiels GNU `bash53-001..015`) :
+
 ```sh
-git clone --depth 1 --branch bash-5.3 \
-  https://git.savannah.gnu.org/git/bash.git bash-sav53
-cd bash-sav53
-for p in ../src/bash-5.3-patch-{1..9}.patch; do patch -p1 < "$p"; done
-filterdiff -x 'configure~' ../src/bash-5.3-patch-10.patch | patch -p1
-for p in ../src/bash-5.3-patch-{11..15}.patch; do patch -p1 < "$p"; done
-patch -p1 < ../bash/cbash-cluster.patch
-./configure --with-bash-malloc=no
-make -j4
+make                     # construire libcbashvars.a
+sh bash/build_patched.sh
+. /tmp/cbash-m4/paths.env
+make check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
 ```
+
+Le script clone le tag Savannah `bash-5.3`, applique les patchs officiels GNU
+`bash53-001..015` (`patch -p0`), applique `bash/cbash-cluster.patch` (`-p1`),
+compile bash et `sharedvars.so` contre les en-têtes patchés.
 
 Le patch minimal ajoute l'attribut `att_cluster`, l'option `declare -C`,
 l'affichage `declare -p C` et un hook `cbash_set_var_hook()` que le builtin

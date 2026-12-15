@@ -12,7 +12,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${M4_WORKDIR:-/tmp/cbash-m4}"
 BASH_TAG="${BASH_TAG:-bash-5.3}"
 BASH_REPO="${BASH_REPO:-https://git.savannah.gnu.org/git/bash.git}"
+BASH_TARBALL="${BASH_TARBALL:-https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz}"
+BASH_TARBALL_FALLBACK="${BASH_TARBALL_FALLBACK:-https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz}"
 PATCH_BASE="${PATCH_BASE:-https://ftp.gnu.org/gnu/bash/bash-5.3-patches}"
+PATCH_BASE_FALLBACK="${PATCH_BASE_FALLBACK:-https://ftpmirror.gnu.org/bash/bash-5.3-patches}"
 JOBS="${JOBS:-4}"
 
 if [ ! -f "$ROOT/build/libcbashvars.a" ]; then
@@ -24,12 +27,22 @@ rm -rf "$WORK"
 mkdir -p "$WORK/gnu-patches"
 cd "$WORK"
 
-git clone --depth 1 --branch "$BASH_TAG" "$BASH_REPO" bash-5.3
+if ! git clone --depth 1 --branch "$BASH_TAG" "$BASH_REPO" bash-5.3; then
+    echo "build_patched: clone Savannah indisponible, repli tarball GNU" >&2
+    rm -rf bash-5.3
+    if ! curl -fsS -o bash-5.3.tar.gz "$BASH_TARBALL"; then
+        curl -fsS -o bash-5.3.tar.gz "$BASH_TARBALL_FALLBACK"
+    fi
+    mkdir bash-5.3
+    tar -xzf bash-5.3.tar.gz -C bash-5.3 --strip-components=1
+fi
 
 i=1
 while [ "$i" -le 15 ]; do
     n=$(printf '%03d' "$i")
-    curl -fsS -o "gnu-patches/bash53-$n" "$PATCH_BASE/bash53-$n"
+    if ! curl -fsS -o "gnu-patches/bash53-$n" "$PATCH_BASE/bash53-$n"; then
+        curl -fsS -o "gnu-patches/bash53-$n" "$PATCH_BASE_FALLBACK/bash53-$n"
+    fi
     patch -p0 -d bash-5.3 < "gnu-patches/bash53-$n"
     i=$((i + 1))
 done

@@ -20,8 +20,9 @@ après validation du comportement d'attribution/unset.
   `https://ftp.gnu.org/gnu/bash/bash-5.3-patches/` (appliqués proprement sur
   le tag Savannah).
 - Patch cbash `bash/cbash-cluster.patch` appliqué ensuite avec `patch -p1`.
-- Script reproductible : `bash/build_patched.sh` (clone, patchs, build bash
-  et `sharedvars.so` patché ; sort `M4_BASH` et `M4_SHAREDVARS` dans
+- Script reproductible : `bash/build_patched.sh` (clone Savannah avec repli
+  tarball GNU si erreur réseau, patchs GNU/miroir, build bash et
+  `sharedvars.so` patché ; sort `M4_BASH` et `M4_SHAREDVARS` dans
   `/tmp/cbash-m4/paths.env`).
 
 Validation : `sh bash/build_patched.sh` puis

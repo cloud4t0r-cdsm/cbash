@@ -16,9 +16,11 @@ sh bash/build_patched.sh
 make check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
 ```
 
-Le script clone le tag Savannah `bash-5.3`, applique les patchs officiels GNU
-`bash53-001..015` (`patch -p0`), applique `bash/cbash-cluster.patch` (`-p1`),
-compile bash et `sharedvars.so` contre les en-têtes patchés.
+Le script clone le tag Savannah `bash-5.3` (avec repli automatique sur
+l'archive officielle GNU si Savannah renvoie une erreur réseau), applique les
+patchs officiels GNU `bash53-001..015` (`patch -p0`), applique
+`bash/cbash-cluster.patch` (`-p1`), compile bash et `sharedvars.so` contre les
+en-têtes patchés.
 
 Le patch minimal ajoute l'attribut `att_cluster`, l'option `declare -C`,
 l'affichage `declare -p C` et un hook `cbash_set_var_hook()` que le builtin

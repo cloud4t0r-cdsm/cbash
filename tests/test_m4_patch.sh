@@ -62,6 +62,13 @@ ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "unset FOO declenche UNSET"
 out=$(run_bash 'shared_export AUTO=init; AUTO=changed; shared_get AUTO') || true
 ck "$( [ "$out" = "changed" ] && echo 0 || echo 1 )" "variable shared_export marquee cluster propage"
 
+# Attributs orthogonaux : -C ne suppose pas -x ; -Cx exporte vers l'env.
+out=$(run_bash 'declare -C NOEXP=one; env | grep "^NOEXP="') || true
+ck "$( [ -z "$out" ] && echo 0 || echo 1 )" "declare -C seul n'exporte pas dans env"
+
+out=$(run_bash 'declare -Cx EXP=one; env | grep "^EXP=one$"') || true
+ck "$( [ "$out" = "EXP=one" ] && echo 0 || echo 1 )" "declare -Cx exporte dans env"
+
 if run_bash 'declare -C -a ARR=(a b)' >/dev/null 2>"$TMP/err"; then
     ck 1 "declare -C -a doit echouer"
 else

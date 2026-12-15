@@ -105,13 +105,20 @@ pont RPC.
   - une variable `shared_export` réaffectée propage ;
   - `declare -C -a ARR=(a b)` est refusé.
 
-## 7. Étapes suivantes
+## 7. Décision : attributs orthogonaux
 
-1. Décider si `declare -C` doit automatiquement marquer `att_exported`
-   (aujourd'hui `shared_export` l'ajoute, `declare -C` seul non).
-2. Ajouter le test `check-m4` dans la CI dédiée si un job construit bash
+`declare -C` marque la variable comme cluster mais **n'implique pas**
+`att_exported` ; `declare -Cx` combine cluster et export environnement
+(comme `declare -Cx` = `shared_export`). Motif : cohérence avec bash, où
+chaque attribut a un sens propre ; `shared_export` reste le raccourci qui pose
+les deux attributs. Vérifié par `check-m4` : `declare -C NOEXP=one` est absent
+de `env`, `declare -Cx EXP=one` y est présent.
+
+## 8. Étapes suivantes
+
+1. Ajouter le test `check-m4` dans la CI dédiée si un job construit bash
    patché (nécessite la source Savannah + patchlevels).
-3. Éventuellement, hook de prompt interne ou fonction `shared_sync` déjà
+2. Éventuellement, hook de prompt interne ou fonction `shared_sync` déjà
    suffisante via `PROMPT_COMMAND`.
-4. Ensuite seulement, envisager un fork/sous-module si le patch devient
+3. Ensuite seulement, envisager un fork/sous-module si le patch devient
    volumineux ou si l'on veut suivre le dépôt amont en branche.

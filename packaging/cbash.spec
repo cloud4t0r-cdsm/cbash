@@ -29,7 +29,7 @@ bash completion.
 make CDSM_DIR=%{cdsm_dir} CDSM_RPATH= build/libcbashvars.a build/cdsm-agent
 # Shell cbash = bash 5.3.15 + patch cbash-cluster, et builtin compilé contre
 # les en-têtes patchés (attribut att_cluster).
-M4_WORKDIR="$PWD/m4-build" JOBS="%{?_smp_build_ncpus}%{!?_smp_build_ncpus:4}" \
+M4_WORKDIR="$PWD/m4-build" JOBS="${JOBS:-%{?_smp_build_ncpus}%{!?_smp_build_ncpus:4}}" \
     sh bash/build_patched.sh
 
 %install

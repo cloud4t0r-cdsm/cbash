@@ -168,6 +168,23 @@ def main():
             ck("BKEY" in eb and eb["BKEY"][2] == b"deux", "B a recharge BKEY")
             ck("AKEY" in eb and (eb["AKEY"][0] & 1), "B a recharge la tombe AKEY")
 
+        # Remise a zero documentee : arret propre de TOUS les agents
+        # (cdsm_cleanup retire les segments SHM), puis redemarrage : les
+        # tables repartent vides, y compris sans les tombes accumulees.
+        stop_proc(p_a, log_a)
+        stop_proc(p_b, log_b)
+        procs.clear()
+        ck(not os.path.exists(sock_a) and not os.path.exists(sock_b),
+           "sockets retires apres arret complet")
+        p_a, log_a = start("127.99.0.1", f"m1a{os.getpid()}", sock_a, "a-reset.log")
+        p_b, log_b = start("127.99.0.2", f"m1b{os.getpid()}", sock_b, "b-reset.log")
+        ck(wait_socket(sock_a, 15.0) and wait_socket(sock_b, 15.0),
+           "agents redemarres apres reset")
+        time.sleep(1.0)
+        ea = list_entries(sock_a)
+        eb = list_entries(sock_b)
+        ck(ea == {} and eb == {}, "reset complet : tables vides apres redemarrage")
+
         for p, log in procs:
             if not log.closed:
                 stop_proc(p, log)

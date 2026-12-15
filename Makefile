@@ -31,8 +31,8 @@ DATADIR  ?= $(PREFIX)/share
 SYSTEMD_UNIT_DIR ?= /etc/systemd/system
 DESTDIR  ?=
 
-.PHONY: all check check-all check-m4 check-asan check-agent check-transport check-socket \
-	install install-cbash install-systemd clean
+.PHONY: all check check-all check-m4 check-asan check-asan-agent check-auth \
+	check-agent check-transport check-socket install install-cbash install-systemd clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
 
@@ -74,6 +74,9 @@ check-transport: $(AGENT) tests/test_transport.py tests/test_agent.py
 check-socket: $(AGENT) tests/test_socket_activation.sh
 	bash tests/test_socket_activation.sh ./$(AGENT)
 
+check-auth: $(AGENT) tests/test_auth.py
+	python3 tests/test_auth.py ./$(AGENT)
+
 check-m4: $(AGENT) tests/test_m4_patch.sh
 	@if [ -z "$(M4_BASH)" ] || [ -z "$(M4_SHAREDVARS)" ]; then \
 		echo "check-m4: SKIP (M4_BASH=... M4_SHAREDVARS=... requis)"; \
@@ -81,7 +84,7 @@ check-m4: $(AGENT) tests/test_m4_patch.sh
 		bash tests/test_m4_patch.sh "$(M4_BASH)" "$(M4_SHAREDVARS)" ./$(AGENT); \
 	fi
 
-check-all: check check-asan check-agent check-socket check-transport
+check-all: check check-asan check-agent check-socket check-transport check-auth
 
 install: all
 	install -D -m 0755 $(AGENT) $(DESTDIR)$(BINDIR)/cdsm-agent
@@ -110,6 +113,17 @@ check-asan: | $(BUILD)
 		-o $(BUILD)/test_vars_asan
 	ASAN_OPTIONS='detect_leaks=1:abort_on_error=1' \
 	UBSAN_OPTIONS='halt_on_error=1:abort_on_error=1' ./$(BUILD)/test_vars_asan
+
+check-asan-agent: | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CDSM_INC) $(CFLAGS) $(WARN) -g -O1 -fno-omit-frame-pointer \
+		-fsanitize=address,undefined libvars/vars.c libvars/client.c agent/agent.c \
+		$(CDSM_LIBS) -o $(BUILD)/cdsm-agent-asan
+	ASAN_OPTIONS='detect_leaks=1:abort_on_error=1' \
+	UBSAN_OPTIONS='halt_on_error=1:abort_on_error=1' \
+		python3 tests/test_agent.py ./$(BUILD)/cdsm-agent-asan
+	ASAN_OPTIONS='detect_leaks=1:abort_on_error=1' \
+	UBSAN_OPTIONS='halt_on_error=1:abort_on_error=1' \
+		python3 tests/test_transport.py ./$(BUILD)/cdsm-agent-asan
 
 clean:
 	rm -rf $(BUILD)

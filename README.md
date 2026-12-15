@@ -24,8 +24,9 @@ automatiques.
   `cbash --version` affiche `cbash 0.1.0@cloud4t0r`.
 
 Limites v1 assumées : pas de push `SUBSCRIBE`/`NOTIFY` (synchronisation au
-prompt / avant chaque commande de haut niveau), pas de GC des tombes (table
-bornée par le budget), pas de rafraîchissement pendant une commande longue.
+prompt / avant chaque commande de haut niveau), pas de GC automatique des
+tombes (table bornée par le budget ; procédure de remise à zéro coordonnée
+dans `docs/INSTALL.md`), pas de rafraîchissement pendant une commande longue.
 
 ## Installation et exemples
 
@@ -132,7 +133,9 @@ make check            # test_vars, 367 assertions attendues
 make check-asan       # ASan + UBSan + LeakSanitizer
 make check-agent      # RPC agent, 64 assertions attendues
 make check-socket     # socket activation via systemd-socket-activate
-make check-transport  # deux agents loopback libcdsm, 15 assertions (~30 s)
+make check-transport  # deux agents loopback libcdsm, 18 assertions (~45 s)
+make check-auth       # auth multi-uid (root + setpriv, 8 assertions)
+make check-asan-agent # test_agent + test_transport sous ASan/UBSan
 
 make CDSM_DIR=../libcdsm
 sh bash/build_patched.sh
@@ -166,9 +169,10 @@ little-endian. Une tombe a `flags=1` et `value_len=0`.
 ## CI GitLab
 
 `.gitlab-ci.yml` définit cinq jobs : `build-job`, `unit-test-job`
-(`make check`, `make check-asan`), `integration-job` (`check-agent`,
-`check-socket`, `check-transport`), `m4-bash-patch-job` (construit bash patché
-depuis Savannah + patchs GNU, puis `make check-m4`) et `rpm-job` (construit
+(`make check`, `make check-asan`, `make check-asan-agent`), `integration-job`
+(`check-agent`, `check-auth`, `check-socket`, `check-transport`),
+`m4-bash-patch-job` (construit bash patché depuis Savannah + patchs GNU, puis
+`make check-m4`) et `rpm-job` (construit
 `cbash-0.1.0-1.x86_64.rpm` dans `rpm/`, artifact `expire_in: never`,
 et l'uploade en Generic Package sur tag). Le RPM contient le shell `cbash`,
 l'agent, le builtin compilé contre les en-têtes patchés, la complétion et les
@@ -194,9 +198,12 @@ désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
 
 ## Feuille de route
 
-M0 à M4 livrés. Reste à traiter si besoin : push `SUBSCRIBE`/`NOTIFY` pour
-rafraîchir pendant une commande longue, GC des tombes, extension des cas
-limites M4 (fonctions/sous-shells).
+M0 à M4 livrés. Durcissement v1 fait : test d'auth multi-uid automatisé,
+agent sous ASan/UBSan, token `/etc/cbash/*.env` en `0600 root:root`, procédure
+de remise à zéro des tombes documentée et testée. Reste à traiter si besoin :
+push `SUBSCRIBE`/`NOTIFY` pour rafraîchir pendant une commande longue, GC
+automatique des tombes, scénario systemd complet rejoué sur cible, extension
+des cas limites M4 (fonctions/sous-shells).
 
 ## Licence
 

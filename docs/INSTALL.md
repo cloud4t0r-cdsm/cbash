@@ -44,9 +44,9 @@ sudo groupadd --system cdsm 2>/dev/null || true
 sudo useradd --system --gid cdsm --home-dir /var/lib/cbash-agent \
      --shell /usr/sbin/nologin cdsm-agent 2>/dev/null || true
 
-# configuration protégée du cluster
-sudo install -d -m 0750 -o root -g cdsm /etc/cbash
-sudo install -m 0640 -o root -g cdsm \
+# configuration protégée du cluster (token inaccessible aux utilisateurs)
+sudo install -d -m 0750 -o root -g root /etc/cbash
+sudo install -m 0600 -o root -g root \
      /usr/share/cbash/cbash.env.example /etc/cbash/moncluster.env
 sudoedit /etc/cbash/moncluster.env
 # CBASH_TOKEN=...  CBASH_CIDR=192.168.1.0/24  CBASH_PORT=9000  CBASH_BUDGET=1048576
@@ -61,7 +61,12 @@ sudo usermod -aG cdsm bob
 ```
 
 Le socket est `/run/cbash/moncluster.sock` (`0660 root:cdsm`). Tous les membres
-du groupe `cdsm` partagent les variables de ce cluster.
+du groupe `cdsm` partagent les variables de ce cluster. Le fichier
+`/etc/cbash/moncluster.env` reste en `0600 root:root` : systemd lit
+`EnvironmentFile=` en tant que manager root avant de lancer l'agent sous
+`cdsm-agent`, donc le token réseau n'est pas lisible par les utilisateurs du
+groupe `cdsm`. Pour une installation existante :
+`sudo chown root:root /etc/cbash/*.env && sudo chmod 0600 /etc/cbash/*.env`.
 
 ### Lancer cbash
 
@@ -209,7 +214,36 @@ Pour le shell de dev, l'auto-chargement utilise d'abord `$CBASH_BUILTIN`
 # cbash 0.1.0@cloud4t0r
 ```
 
-## 5. Dépannage
+## 5. Remise à zéro d'un cluster (tombes accumulées)
+
+Les tombes LWW ne sont pas collectées en v1 : chaque `unset`/suppression
+laisse une entrée `deleted` qui consomme le budget (`shared_status` affiche
+`count` tombes comprises). Si la table approche le budget ou si l'on veut
+repartir d'un cluster vide, faire une **remise à zéro coordonnée** :
+
+1. Fermer tous les shells `cbash` du cluster (sinon une variable locale `C`
+   encore ouverte peut réécrire l'agent au prochain prompt).
+2. Sur **chaque** nœud, arrêter l'agent et sa socket :
+   ```sh
+   sudo systemctl stop cbash-agent@moncluster.service cbash-agent@moncluster.socket
+   pgrep -a cdsm-agent || true        # doit ne rien renvoyer
+   ```
+3. Redémarrer la socket sur chaque nœud (socket activation) :
+   ```sh
+   sudo systemctl start cbash-agent@moncluster.socket
+   ```
+4. Vérifier dans un nouveau `cbash` :
+   ```bash
+   shared_status     # max_seen=0 count=0 budget=1048576
+   shared_list       # vide
+   ```
+
+Cette procédure est couverte par `make check-transport` (arrêt propre des deux
+agents, disparition des sockets/segments SHM, redémarrage, tables vides).
+Elle efface toutes les variables du cluster : à planifier comme une opération
+de maintenance.
+
+## 6. Dépannage
 
 - `CBASH_SOCKET non defini` : exporter `CBASH_SOCKET` avant de lancer `cbash`.
 - Connexion refusée : vérifier que l'utilisateur est membre du groupe `cdsm`

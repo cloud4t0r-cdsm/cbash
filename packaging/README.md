@@ -30,8 +30,8 @@ getent passwd cdsm-agent >/dev/null || \
           --shell /usr/sbin/nologin cdsm-agent
 
 # configuration protégée : le token n'est pas dans la ligne de commande
-install -d -m 0750 -o root -g cdsm /etc/cbash
-install -m 0640 -o root -g cdsm packaging/cbash.env.example /etc/cbash/moncluster.env
+install -d -m 0750 -o root -g root /etc/cbash
+install -m 0600 -o root -g root packaging/cbash.env.example /etc/cbash/moncluster.env
 $EDITOR /etc/cbash/moncluster.env
 
 # unités (socket + service)
@@ -71,9 +71,13 @@ le binaire reste lié à l'ABI de l'image de build (glibc/OpenSSL).
 - Le test local `make check-socket` couvre la socket activation
   (`systemd-socket-activate`) ; `systemd-analyze verify --root=<staging>` valide
   les unités avec le binaire installé.
-- L'autorisation par groupe (`SO_PEERCRED`/`SO_PEERGROUPS`) a été vérifiée avec
-  `setpriv` et avec un second compte local réel (uid 1002, gid du groupe
-  autorisé) : accepté ; uid hors groupe : refusé. Le scénario complet
-  systemd + deux comptes membres de `cdsm` reste à rejouer sur la cible.
+- L'autorisation par groupe (`SO_PEERCRED`/`SO_PEERGROUPS`) est couverte par
+  `make check-auth` (`tests/test_auth.py`, root + `setpriv`) : agent sous uid
+  `nobody` avec groupe autorisé → accepté ; groupe non autorisé → refusé. Le
+  scénario complet avec les unités systemd installées et le compte
+  `cdsm-agent` reste à rejouer sur la cible.
+- Le fichier `/etc/cbash/<cluster>.env` est `0600 root:root` : systemd lit
+  `EnvironmentFile=` avant de passer à `User=cdsm-agent`, donc le token réseau
+  n'est pas lisible par les membres du groupe `cdsm` (socket seulement).
 - Le build RPM du shell cbash reconstruit bash depuis Savannah/GNU (réseau
   requis dans le job CI, comme pour le job M4).

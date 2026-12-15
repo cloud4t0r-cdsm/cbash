@@ -12,8 +12,8 @@ automatiques.
 Le pipeline GitLab produit deux RPM dans les artifacts (`expire_in: never`) du
 job `rpm-job` :
 
-- `libcdsm-1.0.0-1.fc<dist>.x86_64.rpm` (projet `cdsm/libcdsm`) ;
-- `cbash-0.1.0-1.fc<dist>.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
+- `libcdsm-1.0.0-1.x86_64.rpm` (projet `cdsm/libcdsm`) ;
+- `cbash-0.1.0-1.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
   shell `cbash`, l'agent `cdsm-agent`, le builtin `sharedvars.so`, la
   complétion et les unités systemd.
 
@@ -22,13 +22,19 @@ Packages** du projet (*Deploy > Package Registry*). Télécharger les deux
 paquets puis :
 
 ```sh
-sudo dnf install ./libcdsm-1.0.0-1.fc44.x86_64.rpm \
-                 ./cbash-0.1.0-1.fc44.x86_64.rpm
+sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
+                 ./cbash-0.1.0-1.x86_64.rpm
 # ou : sudo rpm -Uvh ... puis sudo ldconfig
 ```
 
 > Les paquets de test ne sont pas signés GPG ; `dnf --nogpgcheck` peut être
 > nécessaire.
+>
+> Les noms sont génériques (sans `.fcXX`), mais les binaires sont compilés dans
+> l'image CI Fedora 44 : les dépendances ELF/ABI (glibc, OpenSSL avec
+> `libssl.so.4`/`libcrypto.so.4`, zlib) doivent être présentes sur la cible.
+> Pour une autre distribution, reconstruire depuis les sources dans un
+> environnement compatible.
 
 ### Configuration de l'agent (systemd)
 

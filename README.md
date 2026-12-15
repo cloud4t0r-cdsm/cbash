@@ -36,7 +36,7 @@ Résumé :
 
 ```sh
 # RPM (artifacts de pipeline ou Generic Packages sur tag)
-sudo dnf install ./libcdsm-1.0.0-1.fc44.x86_64.rpm ./cbash-0.1.0-1.fc44.x86_64.rpm
+sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm ./cbash-0.1.0-1.x86_64.rpm
 
 # ou depuis les sources
 cd ../libcdsm && ./autoregenere.sh && cd build && sudo make install && sudo ldconfig
@@ -169,7 +169,7 @@ little-endian. Une tombe a `flags=1` et `value_len=0`.
 (`make check`, `make check-asan`), `integration-job` (`check-agent`,
 `check-socket`, `check-transport`), `m4-bash-patch-job` (construit bash patché
 depuis Savannah + patchs GNU, puis `make check-m4`) et `rpm-job` (construit
-`cbash-0.1.0-1.fc<dist>.x86_64.rpm` dans `rpm/`, artifact `expire_in: never`,
+`cbash-0.1.0-1.x86_64.rpm` dans `rpm/`, artifact `expire_in: never`,
 et l'uploade en Generic Package sur tag). Le RPM contient le shell `cbash`,
 l'agent, le builtin compilé contre les en-têtes patchés, la complétion et les
 unités systemd.
@@ -178,8 +178,10 @@ libcdsm), l'installe dans un répertoire de job puis compile `cbash` avec
 `CDSM_DIR=...`.
 
 Pipelines antérieurs : **293**, **297**, **299** (3/3, tests M0/M2),
-**311** (4/4, M4), **321** et **323** (6/6, RPM + docs), **323** dernier
-pipeline vert avant le passage « cbash only ».
+**311** (4/4, M4), **321** et **323** (6/6, RPM + docs), **326** (6/6,
+passage « cbash only » : M4 25 assertions, RPM avec `cbash`). Les RPM sont
+désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
+`cbash-0.1.0-1.x86_64.rpm`).
 
 ## Dépendances
 

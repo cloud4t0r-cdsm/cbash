@@ -62,6 +62,28 @@ Le helper charge les builtins `shared_export`, `shared_sync`, `shared_get`,
 `shared_unset`, `shared_status`, `shared_list` et ajoute `shared_sync` à
 `PROMPT_COMMAND` (s'il n'y est pas déjà).
 
+### Rôle des commandes
+
+| Commande | Rôle |
+|---|---|
+| `shared_export NAME=VALUE ...` | Écrit dans l'agent (SET), crée/met à jour la variable shell locale (attribut exporté + cluster). |
+| `shared_sync` | Relit toute la table de l'agent et applique les variables non supprimées dans le shell courant (met aussi à jour leurs attributs exporté/cluster). |
+| `shared_get NAME` | **Affiche sur stdout la valeur courante de l'agent** pour `NAME`, sans modifier le shell local. Renvoie une erreur si la variable est absente ou supprimée (tombe). |
+| `shared_list` | Affiche `NAME=VALUE` pour toutes les entrées non supprimées de l'agent. |
+| `shared_unset NAME` | Écrit une tombe LWW dans l'agent (DEL) et retire la variable locale. |
+| `shared_status` | Affiche `max_seen`, le nombre d'entrées et le budget de l'agent. |
+
+Différence importante : `echo "$FOO"` lit la **copie locale** du shell (qui peut
+être en retard), `shared_get FOO` interroge l'**agent** (source de vérité du
+cluster sur cette machine), et `shared_sync` recopie l'état de l'agent dans
+toutes les variables locales. Exemple d'usage script :
+
+```bash
+if value=$(shared_get FOO); then
+    echo "FOO=$value"
+fi
+```
+
 ## 2. Installation depuis les sources
 
 ### libcdsm

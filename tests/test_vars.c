@@ -99,13 +99,13 @@ static void test_roundtrip(void) {
 }
 
 static void test_budget(void) {
-    /* 48 (header v2) + 32 (entrée) + 1 (nom "A") + 3 = 84. */
-    cbash_vars_t *v = cbash_vars_new(84);
+    /* 48 (header v3) + 40 (entrée) + 1 (nom "A") + 3 = 92. */
+    cbash_vars_t *v = cbash_vars_new(92);
     set_origin(v, 0x33);
     ck(cbash_vars_set(v, "A", "abc", 3, NULL) == CBASH_VARS_OK, "budget exact");
     unsigned char *b; size_t l;
     wire(v, &b, &l);
-    ck(l == 84, "taille wire exacte");
+    ck(l == 92, "taille wire exacte");
     free(b);
     ck(cbash_vars_set(v, "B", "x", 1, NULL) == CBASH_VARS_ERR_BUDGET, "budget depasse");
     ck(cbash_vars_count(v) == 1, "table inchangee apres ENOSPC");
@@ -287,7 +287,7 @@ static void test_malformed(void) {
 
     /* duplicate name : la 2e entree est triee apres la 1re (A puis B) */
     memcpy(tmp, buf, len);
-    size_t second_name = 48 + (32 + 1 + 1) + 32; /* header + 1re entree + fixed */
+    size_t second_name = 48 + (40 + 1 + 1) + 40; /* header + 1re entree + fixed */
     tmp[second_name] = 'A';
     expect_format_error(dst, tmp, len, "nom duplique");
 
@@ -296,14 +296,19 @@ static void test_malformed(void) {
     tmp[48 + 1] |= 0x01; /* flags de la 1re entree */
     expect_format_error(dst, tmp, len, "tombe avec valeur");
 
+    /* entree vivante avec deleted_at non nul */
+    memcpy(tmp, buf, len);
+    tmp[48 + 32] = 0x01;
+    expect_format_error(dst, tmp, len, "vivante avec deleted_at");
+
     free(tmp); free(buf);
     cbash_vars_free(v); cbash_vars_free(dst);
 }
 
 static void test_merge_budget_atomic(void) {
-    /* Chaque table tient dans 100 o (82), mais l'union (116) non. */
-    cbash_vars_t *a = cbash_vars_new(100);
-    cbash_vars_t *b = cbash_vars_new(100);
+    /* Chaque table tient dans 110 o (90), mais l'union (132) non. */
+    cbash_vars_t *a = cbash_vars_new(110);
+    cbash_vars_t *b = cbash_vars_new(110);
     set_origin(a, 0x66);
     set_origin(b, 0x77);
     ck(cbash_vars_set(a, "A", "a", 1, NULL) == CBASH_VARS_OK, "merge budget: A");
@@ -331,6 +336,43 @@ static void test_merge_budget_mismatch(void) {
     ck(cbash_vars_count(dst) == 0, "dst inchangee");
     free(b);
     cbash_vars_free(v); cbash_vars_free(dst);
+}
+
+static void test_gc(void) {
+    cbash_vars_t *v = cbash_vars_new(4096);
+    set_origin(v, 0x55);
+    ck(cbash_vars_set(v, "LIVE", "x", 1, NULL) == CBASH_VARS_OK, "gc: set LIVE");
+    ck(cbash_vars_set(v, "B", "b", 1, NULL) == CBASH_VARS_OK, "gc: set B");
+    ck(cbash_vars_set(v, "C", "c", 1, NULL) == CBASH_VARS_OK, "gc: set C");
+    uint64_t ver = 0;
+    ck(cbash_vars_del_at(v, "B", 1000, &ver) == CBASH_VARS_OK, "gc: del B at 1000");
+    ck(cbash_vars_del_at(v, "C", 1500, &ver) == CBASH_VARS_OK, "gc: del C at 1500");
+    ck(cbash_vars_del_at(v, "Z", 0, &ver) == CBASH_VARS_ERR_INVAL,
+       "gc: tombe timestamp 0 refusee");
+    size_t purged = 99;
+    ck(cbash_vars_gc(v, 1999, 1000, &purged) == CBASH_VARS_OK && purged == 0,
+       "gc: tombe fraiche conservee");
+    cbash_vars_entry_view_t e;
+    ck(cbash_vars_get(v, "B", &e) == CBASH_VARS_OK && e.deleted &&
+       e.deleted_at == 1000, "gc: deleted_at visible");
+    ck(cbash_vars_gc(v, 2000, 1000, &purged) == CBASH_VARS_OK && purged == 1,
+       "gc: tombe B purgee a l'echeance");
+    ck(cbash_vars_get(v, "B", &e) == CBASH_VARS_ERR_NOTFOUND, "gc: B absente");
+    ck(cbash_vars_gc(v, 2500, 1000, &purged) == CBASH_VARS_OK && purged == 1,
+       "gc: tombe C purgee");
+    expect_value(v, "LIVE", "x", 1, 0);
+    ck(cbash_vars_get(v, "LIVE", &e) == CBASH_VARS_OK && e.deleted_at == 0,
+       "gc: vivante conservee sans timestamp");
+    ck(cbash_vars_count(v) == 1, "gc: seule la vivante reste");
+    ck(cbash_vars_max_seen(v) == 5, "gc: max_seen inchange");
+    unsigned char *b; size_t l;
+    wire(v, &b, &l);
+    cbash_vars_t *r = NULL;
+    ck(cbash_vars_deserialize(b, l, 4096, &r) == CBASH_VARS_OK,
+       "gc: wire valide apres purge");
+    free(b);
+    cbash_vars_free(r);
+    cbash_vars_free(v);
 }
 
 static void test_reset(void) {
@@ -396,6 +438,7 @@ int main(void) {
     test_malformed();
     test_merge_budget_atomic();
     test_merge_budget_mismatch();
+    test_gc();
     test_reset();
     if (fails) {
         printf("test_vars : %d FAIL / %d assertions\n", fails, checks);

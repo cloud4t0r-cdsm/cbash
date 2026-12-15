@@ -181,6 +181,24 @@ static void local_write_end(agent_state_t *st) {
     if (st->inst) cdsm_shm_unlock(st->inst);
 }
 
+/* GC periodique des tombes (TTL configure par CBASH_TOMBSTONE_TTL_S). */
+static void agent_gc_run(agent_state_t *st, uint64_t ttl, uint64_t now) {
+    int lrc = local_write_begin(st);
+    if (lrc != CBASH_VARS_OK) return;
+    size_t purged = 0;
+    int rc = cbash_vars_gc(st->vars, now, ttl, &purged);
+    if (rc == CBASH_VARS_OK && purged > 0) {
+        int wrc = sync_shm_locked(st);
+        if (wrc != CBASH_VARS_OK) {
+            logmsg("cdsm-agent: ecriture SHM apres GC impossible: %s",
+                   cbash_vars_strerror(wrc));
+        } else {
+            logmsg("cdsm-agent: GC tombes: %zu entree(s) purgees", purged);
+        }
+    }
+    local_write_end(st);
+}
+
 /* Autorise le propriétaire de l'agent et les membres du groupe autorisé.
    Sans --group, seul le même uid est accepté (mode développement). */
 static int peer_authorized(int fd, const char *group) {
@@ -579,6 +597,10 @@ int main(int argc, char **argv) {
             budget = (uint32_t)v;
         }
     }
+    unsigned gc_interval = env_uint("CBASH_GC_INTERVAL_S", 60u, 86400u);
+    uint64_t gc_ttl = (uint64_t)env_uint("CBASH_TOMBSTONE_TTL_S", 604800u, UINT32_MAX);
+    time_t next_gc = time(NULL) + (time_t)gc_interval;
+
     int inherited_fd = systemd_listen_fd();
     if (!socket_path && inherited_fd < 0) {
         logmsg("cdsm-agent: --socket PATH est obligatoire (ou socket systemd active)");
@@ -701,10 +723,11 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
     (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 
-    logmsg("cdsm-agent: pret socket=%s group=%s budget=%u transport=%s",
+    logmsg("cdsm-agent: pret socket=%s group=%s budget=%u transport=%s gc_interval=%us tombe_ttl=%llus",
            socket_path ? socket_path : "(systemd)",
            group_name ? group_name : "(meme uid)", budget,
-           want_transport ? "actif" : "inactif");
+           want_transport ? "actif" : "inactif",
+           gc_interval, (unsigned long long)gc_ttl);
 
     while (!stop_requested) {
         struct pollfd pfd = { .fd = lfd, .events = POLLIN, .revents = 0 };
@@ -714,7 +737,16 @@ int main(int argc, char **argv) {
             logmsg("cdsm-agent: poll: %s", strerror(errno));
             break;
         }
-        if (pr == 0) continue;
+        if (pr == 0) {
+            if (gc_interval > 0) {
+                time_t now = time(NULL);
+                if (now >= next_gc) {
+                    agent_gc_run(&st, gc_ttl, (uint64_t)now);
+                    next_gc = now + (time_t)gc_interval;
+                }
+            }
+            continue;
+        }
         int cfd = accept(lfd, NULL, NULL);
         if (cfd < 0) {
             if (errno == EINTR) continue;
@@ -728,6 +760,13 @@ int main(int argc, char **argv) {
             continue;
         }
         handle_client(cfd, &st);
+        if (gc_interval > 0) {
+            time_t now = time(NULL);
+            if (now >= next_gc) {
+                agent_gc_run(&st, gc_ttl, (uint64_t)now);
+                next_gc = now + (time_t)gc_interval;
+            }
+        }
     }
 
     close(lfd);

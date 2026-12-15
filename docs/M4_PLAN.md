@@ -121,6 +121,6 @@ suivre une branche amont en continu.
 - `declare -C`/`local -C` dans une fonction crée une variable locale partagée
   dont les affectations propagent ; pour une variable globale utiliser
   `declare -g -C`.
-- Suites possibles : push `SUBSCRIBE`/`NOTIFY`, GC automatique des tombes
-  (procédure de remise à zéro coordonnée documentée dans `INSTALL.md`),
-  tests supplémentaires fonctions/sous-shells.
+- Suites possibles : push `SUBSCRIBE`/`NOTIFY`, packaging générique/statique,
+  tests supplémentaires fonctions/sous-shells (GC automatique TTL et reset LWW
+  livrés).

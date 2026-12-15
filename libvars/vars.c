@@ -5,23 +5,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <time.h>
 
-/* Format filaire v2 :
- *   header 48 o : "CBV2" | u16 format | u16 flags | u32 budget |
+/* Format filaire v3 :
+ *   header 48 o : "CBV3" | u16 format | u16 flags | u32 budget |
  *                 u64 max_seen | u32 count | u64 reset_version |
  *                 reset_origin[16]
- *   entrée 32 o + name + value :
+ *   entrée 40 o + name + value :
  *                 u8 name_len | u8 flags | u16 reserved | u32 value_len |
- *                 u64 version | origin[16] | name | value
- * Tous les entiers sont little-endian. flags bit 0 = tombe.
+ *                 u64 version | origin[16] | u64 deleted_at | name | value
+ * Tous les entiers sont little-endian. flags bit 0 = tombe (deleted_at > 0).
  */
 #define CB_WIRE_MAGIC0 'C'
 #define CB_WIRE_MAGIC1 'B'
 #define CB_WIRE_MAGIC2 'V'
-#define CB_WIRE_MAGIC3 '2'
-#define CB_WIRE_FORMAT 2u
+#define CB_WIRE_MAGIC3 '3'
+#define CB_WIRE_FORMAT 3u
 #define CB_HEADER_SIZE 48u
-#define CB_ENTRY_FIXED 32u
+#define CB_ENTRY_FIXED 40u
 #define CB_FLAG_DELETED 0x01u
 
 typedef struct {
@@ -30,6 +31,7 @@ typedef struct {
     size_t         value_len;
     uint64_t       version;
     uint8_t        origin[CBASH_ORIGIN_SIZE];
+    uint64_t       deleted_at;
     uint8_t        flags;
 } entry_t;
 
@@ -97,7 +99,7 @@ static void entry_clear(entry_t *e) {
 static int entry_make(entry_t *e, const char *name, size_t name_len,
                       const void *value, size_t value_len,
                       uint64_t version, const uint8_t origin[CBASH_ORIGIN_SIZE],
-                      uint8_t flags) {
+                      uint64_t deleted_at, uint8_t flags) {
     memset(e, 0, sizeof(*e));
     e->name = malloc(name_len + 1);
     if (!e->name) return CBASH_VARS_ERR_NOMEM;
@@ -111,6 +113,7 @@ static int entry_make(entry_t *e, const char *name, size_t name_len,
     e->value_len = value_len;
     e->version = version;
     memcpy(e->origin, origin, CBASH_ORIGIN_SIZE);
+    e->deleted_at = deleted_at;
     e->flags = flags;
     return CBASH_VARS_OK;
 }
@@ -118,7 +121,7 @@ static int entry_make(entry_t *e, const char *name, size_t name_len,
 static int entry_copy(entry_t *dst, const entry_t *src) {
     return entry_make(dst, src->name, strlen(src->name),
                       src->value, src->value_len,
-                      src->version, src->origin, src->flags);
+                      src->version, src->origin, src->deleted_at, src->flags);
 }
 
 static void entry_view(const entry_t *e, cbash_vars_entry_view_t *out) {
@@ -127,6 +130,7 @@ static void entry_view(const entry_t *e, cbash_vars_entry_view_t *out) {
     out->value_len = e->value_len;
     out->version = e->version;
     memcpy(out->origin, e->origin, CBASH_ORIGIN_SIZE);
+    out->deleted_at = e->deleted_at;
     out->deleted = (e->flags & CB_FLAG_DELETED) != 0;
 }
 
@@ -191,17 +195,19 @@ int cbash_vars_set_origin(cbash_vars_t *v, const uint8_t origin[CBASH_ORIGIN_SIZ
 
 static int local_write(cbash_vars_t *v, const char *name,
                        const void *value, size_t value_len, int deleted,
-                       uint64_t *out_version) {
+                       uint64_t deleted_at, uint64_t *out_version) {
     if (!v || !name_valid_str(name)) return CBASH_VARS_ERR_INVAL;
     if (!deleted && value_len > CBASH_VAR_VALUE_MAX) return CBASH_VARS_ERR_INVAL;
     if (!deleted && value_len > 0 && !value) return CBASH_VARS_ERR_INVAL;
+    if (deleted && deleted_at == 0) return CBASH_VARS_ERR_INVAL;
     if (v->max_seen == UINT64_MAX) return CBASH_VARS_ERR_INVAL;
 
     uint64_t version = v->max_seen + 1;
     entry_t ne;
     int rc = entry_make(&ne, name, strlen(name),
                         deleted ? NULL : value, deleted ? 0 : value_len,
-                        version, v->origin, deleted ? CB_FLAG_DELETED : 0);
+                        version, v->origin, deleted ? deleted_at : 0,
+                        deleted ? CB_FLAG_DELETED : 0);
     if (rc != CBASH_VARS_OK) return rc;
 
     ssize_t idx = find_index(v, name);
@@ -236,11 +242,37 @@ static int local_write(cbash_vars_t *v, const char *name,
 
 int cbash_vars_set(cbash_vars_t *v, const char *name,
                    const void *value, size_t value_len, uint64_t *out_version) {
-    return local_write(v, name, value, value_len, 0, out_version);
+    return local_write(v, name, value, value_len, 0, 0, out_version);
+}
+
+int cbash_vars_del_at(cbash_vars_t *v, const char *name, uint64_t deleted_at,
+                      uint64_t *out_version) {
+    return local_write(v, name, NULL, 0, 1, deleted_at, out_version);
 }
 
 int cbash_vars_del(cbash_vars_t *v, const char *name, uint64_t *out_version) {
-    return local_write(v, name, NULL, 0, 1, out_version);
+    return cbash_vars_del_at(v, name, (uint64_t)time(NULL), out_version);
+}
+
+int cbash_vars_gc(cbash_vars_t *v, uint64_t now, uint64_t ttl, size_t *out_purged) {
+    if (!v) return CBASH_VARS_ERR_INVAL;
+    size_t purged = 0;
+    size_t i = 0;
+    while (i < v->count) {
+        entry_t *e = &v->entries[i];
+        if ((e->flags & CB_FLAG_DELETED) && e->deleted_at <= now &&
+            (now - e->deleted_at) >= ttl) {
+            entry_clear(e);
+            v->entries[i] = v->entries[v->count - 1];
+            memset(&v->entries[v->count - 1], 0, sizeof(entry_t));
+            v->count--;
+            purged++;
+        } else {
+            i++;
+        }
+    }
+    if (out_purged) *out_purged = purged;
+    return CBASH_VARS_OK;
 }
 
 int cbash_vars_reset(cbash_vars_t *v, uint64_t *out_version) {
@@ -338,6 +370,7 @@ int cbash_vars_serialize(const cbash_vars_t *v, unsigned char **out, size_t *out
         put_le32(p + 4, (uint32_t)e->value_len);
         put_le64(p + 8, e->version);
         memcpy(p + 16, e->origin, CBASH_ORIGIN_SIZE);
+        put_le64(p + 32, e->deleted_at);
         p += CB_ENTRY_FIXED;
         memcpy(p, e->name, nlen);
         p += nlen;
@@ -393,9 +426,15 @@ int cbash_vars_deserialize(const unsigned char *buf, size_t len,
         uint8_t flags = p[1];
         uint32_t vlen = get_le32(p + 4);
         uint64_t version = get_le64(p + 8);
+        uint64_t deleted_at = get_le64(p + 32);
         off += CB_ENTRY_FIXED;
         if (flags & ~CB_FLAG_DELETED) { rc = CBASH_VARS_ERR_FORMAT; break; }
-        if ((flags & CB_FLAG_DELETED) && vlen != 0) { rc = CBASH_VARS_ERR_FORMAT; break; }
+        if ((flags & CB_FLAG_DELETED) && (vlen != 0 || deleted_at == 0)) {
+            rc = CBASH_VARS_ERR_FORMAT; break;
+        }
+        if (!(flags & CB_FLAG_DELETED) && deleted_at != 0) {
+            rc = CBASH_VARS_ERR_FORMAT; break;
+        }
         if (nlen == 0 || nlen > CBASH_VAR_NAME_MAX || vlen > CBASH_VAR_VALUE_MAX) {
             rc = CBASH_VARS_ERR_FORMAT; break;
         }
@@ -415,7 +454,7 @@ int cbash_vars_deserialize(const unsigned char *buf, size_t len,
         const void *value = vlen ? (const void *)(buf + off + nlen) : NULL;
         if (reserve(v, v->count + 1) != CBASH_VARS_OK) { rc = CBASH_VARS_ERR_NOMEM; break; }
         rc = entry_make(&v->entries[v->count], namebuf, nlen,
-                        value, vlen, version, p + 16, flags);
+                        value, vlen, version, p + 16, deleted_at, flags);
         if (rc != CBASH_VARS_OK) break;
         v->count++;
         off += nlen + vlen;
@@ -434,6 +473,7 @@ static int entry_order_cmp(const entry_t *a, const entry_t *b) {
 
 static int entry_same_content(const entry_t *a, const entry_t *b) {
     return a->flags == b->flags && a->value_len == b->value_len &&
+           a->deleted_at == b->deleted_at &&
            (a->value_len == 0 || memcmp(a->value, b->value, a->value_len) == 0);
 }
 

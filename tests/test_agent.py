@@ -68,8 +68,11 @@ def wait_socket(path, deadline=5.0):
     return False
 
 
-def start_agent(binary, sock_path, extra=()):
-    return subprocess.Popen([binary, "--socket", sock_path, *extra],
+def start_agent(binary, sock_path, extra=(), env=None):
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    return subprocess.Popen([binary, "--socket", sock_path, *extra], env=e,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -86,7 +89,7 @@ def stop_agent(proc):
 def parse_wire(wire):
     magic, fmt, flags, budget, max_seen, count, _reset_version = \
         struct.unpack_from("<4sHH IQ I Q", wire, 0)
-    assert magic == b"CBV2" and fmt == 2 and flags == 0 and len(wire) >= 48
+    assert magic == b"CBV3" and fmt == 3 and flags == 0 and len(wire) >= 48
     off = 48
     entries = {}
     for _ in range(count):
@@ -94,11 +97,13 @@ def parse_wire(wire):
         off += 16
         origin = wire[off:off + 16]
         off += 16
+        deleted_at = struct.unpack_from("<Q", wire, off)[0]
+        off += 8
         name = wire[off:off + nlen].decode()
         off += nlen
         value = wire[off:off + vlen]
         off += vlen
-        entries[name] = (eflags, version, value, origin)
+        entries[name] = (eflags, version, value, origin, deleted_at)
     assert off == len(wire)
     return budget, max_seen, entries
 
@@ -210,16 +215,46 @@ def main():
         # Budget serre : la premiere ecriture passe (84 o), la seconde est
         # refusee (union 116 o > 100).
         sock2 = os.path.join(td, "small.sock")
-        proc3 = start_agent(binary, sock2, ("--budget", "100"))
-        ck(wait_socket(sock2), "agent budget 100 demarre")
+        proc3 = start_agent(binary, sock2, ("--budget", "110"))
+        ck(wait_socket(sock2), "agent budget 110 demarre")
         s2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s2.connect(sock2)
         st, _ = request(s2, SET, pack_name("A") + struct.pack("<I", 3) + b"abc")
-        ck(st == 0, "budget 100: A passe")
+        ck(st == 0, "budget 110: A passe")
         st, _ = request(s2, SET, pack_name("B") + struct.pack("<I", 1) + b"x")
-        ck(st < 0, "budget 100: B refuse")
+        ck(st < 0, "budget 110: B refuse")
         s2.close()
-        ck(stop_agent(proc3) == 0, "arret agent budget 100")
+        ck(stop_agent(proc3) == 0, "arret agent budget 110")
+
+        # GC automatique des tombes : intervalle 1 s, TTL 0.
+        sock_gc = os.path.join(td, "gc.sock")
+        proc4 = start_agent(binary, sock_gc,
+                            env={"CBASH_GC_INTERVAL_S": "1",
+                                 "CBASH_TOMBSTONE_TTL_S": "0"})
+        ck(wait_socket(sock_gc), "agent GC demarre")
+        s4 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s4.connect(sock_gc)
+        st, _ = request(s4, SET, pack_name("TMP") + struct.pack("<I", 1) + b"x")
+        ck(st == 0, "GC: SET TMP")
+        st, _ = request(s4, DEL, pack_name("TMP"))
+        ck(st == 0, "GC: DEL TMP")
+        st, body = request(s4, LIST)
+        _, _, entries = parse_wire(body)
+        ck("TMP" in entries and entries["TMP"][0] & 1 == 1,
+           "GC: tombe presente avant purge")
+        s4.close()
+        time.sleep(2.0)
+        s4 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s4.connect(sock_gc)
+        st, body = request(s4, LIST)
+        _, _, entries = parse_wire(body)
+        ck("TMP" not in entries, "GC automatique purge la tombe")
+        st, body = request(s4, STATUS)
+        ck(st == 0 and struct.unpack_from("<Q", body, 0)[0] == 2 and
+           struct.unpack_from("<Q", body, 8)[0] == 0,
+           "GC: max_seen inchange, count=0")
+        s4.close()
+        ck(stop_agent(proc4) == 0, "arret agent GC")
 
     if fails:
         print(f"test_agent : {fails} FAIL / {checks} assertions")

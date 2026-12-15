@@ -51,6 +51,7 @@ typedef struct {
     size_t         value_len;
     uint64_t       version;
     uint8_t        origin[CBASH_ORIGIN_SIZE];
+    uint64_t       deleted_at;   /* timestamp Unix de la tombe (0 si vivante) */
     int            deleted;      /* tombe : value_len == 0 */
 } cbash_vars_entry_view_t;
 
@@ -70,6 +71,14 @@ int cbash_vars_set_origin(cbash_vars_t *v, const uint8_t origin[CBASH_ORIGIN_SIZ
 int cbash_vars_set(cbash_vars_t *v, const char *name,
                    const void *value, size_t value_len, uint64_t *out_version);
 int cbash_vars_del(cbash_vars_t *v, const char *name, uint64_t *out_version);
+/* Variante deterministe pour les tests/GC : timestamp explicite de la tombe. */
+int cbash_vars_del_at(cbash_vars_t *v, const char *name, uint64_t deleted_at,
+                      uint64_t *out_version);
+
+/* GC automatique des tombes : retire les entrees deleted dont
+   deleted_at + ttl <= now. out_purged (optionnel) recoit le nombre retire.
+   Ne modifie ni max_seen ni le marqueur de reset. */
+int cbash_vars_gc(cbash_vars_t *v, uint64_t now, uint64_t ttl, size_t *out_purged);
 
 /* Remise à zéro locale : efface toutes les entrées (tombes comprises), pose
    reset_version = max_seen + 1 et met max_seen à jour. out_version peut être

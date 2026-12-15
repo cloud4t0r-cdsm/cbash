@@ -8,9 +8,9 @@ Bibliothèque C indépendante de bash et du réseau (jalon M0). **Implémentée.
 - limite nom ≤ 127 o / valeur ≤ 64 Kio (constantes de `cbash_vars.h`) ;
 - merge LWW par clé `(version, origine)`, atomique : en cas de format/budget/
   conflit, la table locale n'est pas modifiée ;
-- API `new/free/set/del/reset/get/at/count/serialize/deserialize/merge`, origine
-  locale configurable, marqueur de reset LWW `(reset_version, reset_origin)`
-  (format filaire v2).
+- API `new/free/set/del/del_at/gc/reset/get/at/count/serialize/deserialize/merge`,
+  origine locale configurable, timestamp `deleted_at` des tombes, marqueur de
+  reset LWW `(reset_version, reset_origin)` (format filaire v3).
 
 Limites M0 assumées :
 
@@ -20,4 +20,4 @@ Limites M0 assumées :
   rejetées comme conflit de format ;
 - pas encore de GC des tombes (M2).
 
-Tests : `make check` (404 assertions) et `make check-asan`.
+Tests : `make check` (426 assertions) et `make check-asan`.

@@ -217,12 +217,31 @@ Pour le shell de dev, l'auto-chargement utilise d'abord `$CBASH_BUILTIN`
 # cbash 0.1.0@cloud4t0r
 ```
 
-## 5. Remise à zéro d'un cluster (tombes accumulées)
+## 5. Tombes, GC automatique et remise à zéro
 
-Les tombes LWW ne sont pas collectées automatiquement en v1 : chaque
-`unset`/suppression laisse une entrée `deleted` qui consomme le budget
-(`shared_status` affiche `count` tombes comprises). Pour purger la table sans
-arrêter les agents, utiliser le **reset LWW** :
+Chaque `unset`/suppression laisse une entrée `deleted` (tombe LWW) qui consomme
+le budget (`shared_status` affiche `count` tombes comprises). Deux mécanismes
+de purge existent :
+
+### GC automatique périodique (par défaut)
+
+L'agent purge les tombes dont l'âge dépasse un TTL, périodiquement :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CBASH_TOMBSTONE_TTL_S` | `604800` (7 jours) | Âge minimal d'une tombe avant purge (timestamp `deleted_at` enregistré à la suppression). |
+| `CBASH_GC_INTERVAL_S` | `60` | Intervalle entre deux passes de GC (`0` désactive le GC périodique). |
+
+Une tombe n'est supprimée que si `deleted_at + TTL <= maintenant` (horloge
+Unix de l'agent). **Choisir un TTL supérieur à la durée d'indisponibilité
+maximale d'un nœud** : un nœud resté hors ligne plus longtemps que le TTL
+pourrait, en revenant avec une ancienne valeur, la réintroduire après la
+disparition de la tombe. Pour un cluster critique, augmenter le TTL ou faire une remise à zéro
+coordonnée.
+
+### Reset LWW immédiat
+
+Pour purger la table sans arrêter les agents, utiliser le **reset LWW** :
 
 ```bash
 shared_reset --yes
@@ -254,8 +273,9 @@ pgrep -a cdsm-agent || true        # doit ne rien renvoyer
 sudo systemctl start cbash-agent@moncluster.socket
 ```
 
-Les deux mécanismes sont couverts par `make check-transport` et
-`make check-m4`.
+Le GC automatique est couvert par `make check` et `make check-agent` ; le
+reset LWW et la remise à zéro par arrêt/redémarrage par `make check-transport`
+et `make check-m4`.
 
 ## 6. Dépannage
 

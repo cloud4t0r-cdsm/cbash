@@ -23,11 +23,13 @@ automatiques.
   (prompt + commandes non interactives), chargement automatique du builtin,
   `cbash --version` affiche `cbash 0.1.0@cloud4t0r`.
 
-Limites v1 assumées : pas de push `SUBSCRIBE`/`NOTIFY` (synchronisation au
-prompt / avant chaque commande de haut niveau), pas de GC automatique des
-tombes (table bornée par le budget ; `shared_reset --yes` pose un marqueur de
-reset LWW qui purge la table et se propage sans arrêter les agents, voir
-`docs/INSTALL.md`), pas de rafraîchissement pendant une commande longue.
+GC des tombes : automatique avec TTL configurable (`CBASH_TOMBSTONE_TTL_S`,
+défaut 7 jours, intervalle `CBASH_GC_INTERVAL_S`, défaut 60 s) et purge
+immédiate possible via `shared_reset --yes` (marqueur de reset LWW). Limites
+v1 restantes : pas encore de push `SUBSCRIBE`/`NOTIFY` (synchronisation au
+prompt / avant chaque commande de haut niveau), pas de rafraîchissement pendant
+une commande longue, et nœuds hors ligne plus longtemps que le TTL des tombes
+à prendre en compte pour le GC.
 
 ## Installation et exemples
 
@@ -131,9 +133,9 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md),
 ## Compilation et tests
 
 ```sh
-make check            # test_vars, 404 assertions attendues
+make check            # test_vars, 426 assertions attendues
 make check-asan       # ASan + UBSan + LeakSanitizer
-make check-agent      # RPC agent, 73 assertions attendues
+make check-agent      # RPC agent, 90 assertions attendues
 make check-socket     # socket activation via systemd-socket-activate
 make check-transport  # deux agents loopback libcdsm, 22 assertions (~45 s)
 make check-auth       # auth multi-uid (root + setpriv, 8 assertions)
@@ -165,10 +167,10 @@ la complétion ; `make install-cbash` installe le shell patché `cbash` et le
 `sharedvars.so` compilé contre les en-têtes patchés ; `make install-systemd`
 pose les unités `cbash-agent@.socket/.service`.
 
-`include/cbash_vars.h` documente l'API. Format filaire v2 : en-tête 48 o
-(`CBV2`, format, budget, max_seen, count, reset_version, reset_origin[16]) +
+`include/cbash_vars.h` documente l'API. Format filaire v3 : en-tête 48 o
+(`CBV3`, format, budget, max_seen, count, reset_version, reset_origin[16]) +
 entrées triées par nom (`name_len`, flags, value_len, version, origin[16],
-name, value), entiers little-endian. Une tombe a `flags=1` et `value_len=0`.
+deleted_at, name, value), entiers little-endian. Une tombe a `flags=1` et `value_len=0`.
 
 ## CI GitLab
 
@@ -204,11 +206,10 @@ désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
 
 M0 à M4 livrés. Durcissement v1 fait : test d'auth multi-uid automatisé,
 agent et builtin M4 sous ASan/UBSan, token `/etc/cbash/*.env` en `0600 root:root`,
-reset LWW `shared_reset --yes` (format filaire v2) pour purger les tombes sans
-arrêt des agents. Reste à traiter si besoin : push `SUBSCRIBE`/`NOTIFY` pour
-rafraîchir pendant une commande longue, GC automatique périodique des tombes,
-scénario systemd complet rejoué sur cible, extension des cas limites M4
-(fonctions/sous-shells).
+reset LWW `shared_reset --yes` (format filaire v3) et GC automatique TTL des
+tombes (`CBASH_TOMBSTONE_TTL_S`). Reste à traiter pour la v1 publique :
+`SUBSCRIBE`/`NOTIFY`, packaging générique/statique, scénario systemd complet
+rejoué sur cible, extension des cas limites M4 (fonctions/sous-shells).
 
 ## Licence
 

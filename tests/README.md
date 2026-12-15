@@ -16,9 +16,10 @@
   tombstone propagée, **redémarrage brutal SIGKILL de B** avec reprise de
   `max_seen`/état A, **reset LWW propagé en ligne** (tables vidées + écriture
   post-reset convergée), puis remise à zéro par arrêt/redémarrage complet.
-- Tests unitaires `libvars` (`test_vars`, **404 assertions**) : sérialisation,
+- Tests unitaires `libvars` (`test_vars`, **426 assertions**) : sérialisation,
   budget exact/ENOSPC atomique, merge LWW (24 permutations, idempotence,
-  clés concurrentes, même clé, tombstones, résurrection), reset LWW
+  clés concurrentes, même clé, tombstones, résurrection), GC automatique des
+  tombes (TTL, timestamp `deleted_at`), reset LWW
   (propagation, resets concurrents, rejet des vieilles entrées), budget
   mismatch et trames malformées. `make check-asan` ajoute ASan/UBSan/LeakSanitizer.
 - Socket activation (`test_socket_activation.sh`) :
@@ -28,13 +29,16 @@
   sous uid `nobody` avec groupe autorisé → client root accepté ; groupe non
   autorisé → refusé et journalisé (`SO_PEERCRED`/`SO_PEERGROUPS`).
 - Unités systemd : `systemd-analyze verify --root=<staging>` OK.
-- Tests RPC agent (`test_agent.py`, **73 assertions**, dont valeur binaire
+- Tests RPC agent (`test_agent.py`, **90 assertions**, dont valeur binaire
   avec NUL) : `PING`, `SET`, `DEL`, `GET` (tombe comprise), `LIST`
   (wire libvars), `STATUS`, noms/valeurs invalides, trames malformées, budget
   serré, refus d'un second agent sur le même socket, arrêt propre SIGTERM.
   Auth : même uid ou groupe autorisé (`SO_PEERCRED` + `SO_PEERGROUPS`).
-- Agent sous ASan/UBSan (`make check-asan-agent`) : `test_agent` 73 assertions
+- Agent sous ASan/UBSan (`make check-asan-agent`) : `test_agent` 90 assertions
   et `test_transport` 22 assertions relancés sur `build/cdsm-agent-asan`.
+- GC automatique côté agent : `test_agent` démarre un agent avec
+  `CBASH_GC_INTERVAL_S=1` et `CBASH_TOMBSTONE_TTL_S=0`, vérifie la tombe avant
+  puis absente après la passe de GC, sans changement de `max_seen`.
 - Scénarios M1 : convergence multi-nœuds loopback/netns ; M4 : interactions
   shell via `cbash` uniquement (le bash standard n'est pas une interface du
   projet).

@@ -120,9 +120,21 @@ chaque attribut a un sens propre ; `shared_export` reste le raccourci qui pose
 les deux attributs. Vérifié par `check-m4` : `declare -C NOEXP=one` est absent
 de `env`, `declare -Cx EXP=one` y est présent.
 
-## 8. Étapes suivantes
+## 8. Stratégie de fork (décision 2026-12-15)
+
+**Patch maintenu dans `cbash/bash/cbash-cluster.patch`, pas de fork ni de
+sous-module pour l'instant.** Justification : le patch reste petit (~150
+lignes, 5 fichiers), `bash/build_patched.sh` et le job CI
+`m4-bash-patch-job` reconstruisent bash depuis Savannah + patchs officiels GNU
+à chaque pipeline, et la revue reste lisible. On réévaluera si le patch dépasse
+environ 500 lignes ou s'il faut suivre une branche amont en continu.
+
+Garde-fou ajouté dans `build_patched.sh` : le script vérifie que les patchs
+GNU ont bien amené `patchlevel.h` à **15** avant d'appliquer le patch cbash.
+
+## 9. Étapes suivantes
 
 1. Ajouter le test `check-m4` dans la CI dédiée si un job construit bash
-   patché (nécessite la source Savannah + patchlevels).
-2. Ensuite seulement, envisager un fork/sous-module si le patch devient
-   volumineux ou si l'on veut suivre le dépôt amont en branche.
+   patché (déjà fait : `m4-bash-patch-job`).
+2. Revenir aux limites v1 restantes (`SUBSCRIBE`/`NOTIFY`, GC des tombes) ou
+   étendre les cas limites M4 (fonctions/sous-shells) si le besoin se présente.

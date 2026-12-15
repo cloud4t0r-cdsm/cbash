@@ -47,6 +47,11 @@ while [ "$i" -le 15 ]; do
     i=$((i + 1))
 done
 
+if ! grep -q '^#define PATCHLEVEL 15$' bash-5.3/patchlevel.h; then
+    echo "build_patched: patchlevel 15 attendu apres application des patchs GNU" >&2
+    exit 1
+fi
+
 patch -p1 -d bash-5.3 < "$ROOT/bash/cbash-cluster.patch"
 
 mkdir "$WORK/build"

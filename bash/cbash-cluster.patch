@@ -186,3 +186,22 @@
  #define nofree_p(var)		((((var)->attributes) & (att_nofree)))
  #define regen_p(var)		((((var)->attributes) & (att_regenerate)))
  
+--- a/version.c
++++ b/version.c
+@@ -34,6 +34,8 @@
+ 
+ #include "bashintl.h"
+ 
++#define CBASH_VERSION "0.1.0"
++
+ extern char *shell_name;
+ 
+ /* Defines from version.h */
+@@ -88,6 +90,7 @@
+ show_shell_version (int extended)
+ {
+   printf (_("GNU bash, version %s (%s)\n"), shell_version_string (), MACHTYPE);
++  printf ("cbash %s@cloud4t0r\n", CBASH_VERSION);
+   if (extended)
+     {
+       printf ("%s\n", _(bash_copyright));

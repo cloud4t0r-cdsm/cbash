@@ -20,7 +20,8 @@ Le script clone le tag Savannah `bash-5.3` (avec repli automatique sur
 l'archive officielle GNU si Savannah renvoie une erreur réseau), applique les
 patchs officiels GNU `bash53-001..015` (`patch -p0`), applique
 `bash/cbash-cluster.patch` (`-p1`), compile bash et `sharedvars.so` contre les
-en-têtes patchés.
+en-têtes patchés, et crée le lien `build/cbash`. `cbash --version` affiche
+`cbash 0.1.0@cloud4t0r` en plus de la version GNU bash.
 
 Le patch minimal ajoute l'attribut `att_cluster`, l'option `declare -C`,
 l'affichage `declare -p C` et un hook `cbash_set_var_hook()` que le builtin

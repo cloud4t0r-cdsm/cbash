@@ -67,8 +67,11 @@ cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
     -fPIC -shared "$ROOT/builtin/sharedvars.c" \
     -L"$ROOT/build" -lcbashvars -o "$WORK/sharedvars-bash53.so"
 
+ln -sf bash "$WORK/build/cbash"
+
 cat > "$WORK/paths.env" <<EOF
 M4_BASH=$WORK/build/bash
+M4_CBASH=$WORK/build/cbash
 M4_SHAREDVARS=$WORK/sharedvars-bash53.so
 EOF
 cat "$WORK/paths.env"

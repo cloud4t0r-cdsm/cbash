@@ -47,6 +47,15 @@ run_bash() {
         "for b in shared_export shared_sync shared_get shared_unset shared_status shared_list; do enable -f '$SHAREDVARS' \"\$b\" || exit 90; done; $1"
 }
 
+# --version : GNU bash + ligne cbash avec la version et l'auteur.
+CBASH_BIN="$(dirname "$BASH_BIN")/cbash"
+[ -x "$CBASH_BIN" ] || CBASH_BIN="$BASH_BIN"
+out=$("$CBASH_BIN" --version) || true
+ck "$( printf '%s\n' "$out" | grep -q '^cbash 0\.1\.0@cloud4t0r$' && echo 0 || echo 1 )" \
+   "cbash --version affiche cbash 0.1.0@cloud4t0r"
+ck "$( printf '%s\n' "$out" | grep -q '^GNU bash, version ' && echo 0 || echo 1 )" \
+   "cbash --version conserve la version GNU bash"
+
 out=$(run_bash 'declare -C FOO=bar; shared_get FOO') || true
 ck "$( [ "$out" = "bar" ] && echo 0 || echo 1 )" "declare -C declenche le hook SET"
 

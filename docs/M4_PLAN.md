@@ -96,7 +96,8 @@ pont RPC.
   dépendre de `PROMPT_COMMAND`. Une garde `applying_remote` empêche le hook
   SET de renvoyer les valeurs reçues vers l'agent.
 - `make check-m4 M4_BASH=/chemin/bash M4_SHAREDVARS=/chemin/sharedvars.so`
-  passe **11 assertions** :
+  passe **13 assertions** :
+  - `cbash --version` affiche `cbash 0.1.0@cloud4t0r` en plus de la version GNU bash ;
   - `declare -C FOO=bar` déclenche SET et `declare -p` affiche `C` ;
   - `FOO=baz` propage ;
   - `unset FOO` propage UNSET ;

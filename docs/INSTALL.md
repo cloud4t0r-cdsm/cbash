@@ -30,10 +30,10 @@ sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
 > Les paquets CI sont **signés GPG** (voir ci-dessous).
 >
 > Les paquets CI sont **portables** : construits dans une base **Debian 11
-> (glibc 2.31)** avec **OpenSSL et zlib liés statiquement**. Ils ne dépendent
-> pas de `libssl.so.X`/`libcrypto.so.X` ni de `libz.so.1` ; il faut une glibc
-> ≥ **2.31** (Debian 11+, Ubuntu 22.04+, RHEL/Rocky 9+, Fedora récent) et
-> `libtinfo.so.6` pour `cbash`. Pour une glibc antérieure (RHEL/Rocky 8,
+> (glibc 2.31)** avec **OpenSSL, zlib et libtinfo/termcap liés statiquement**.
+> Ils ne dépendent pas de `libssl.so.X`/`libcrypto.so.X`, `libz.so.1` ni
+> `libtinfo.so.6` ; il faut une glibc ≥ **2.31** (Debian 11+, Ubuntu 22.04+,
+> RHEL/Rocky 9+, Fedora récent). Pour une glibc antérieure (RHEL/Rocky 8,
 > Debian 10…) ou une libc non-glibc, **installer depuis les sources** dans
 > l'environnement cible (section 4).
 

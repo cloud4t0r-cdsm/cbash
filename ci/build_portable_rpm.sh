@@ -108,6 +108,9 @@ export CPATH="/opt/cdsm-static/include"
 export LIBRARY_PATH="/opt/cdsm-static/lib"
 export JOBS
 make CDSM_DIR="$LIB_SRC" CDSM_RPATH= build/libcbashvars.a build/cdsm-agent >&2
+if [ -f /usr/lib/x86_64-linux-gnu/libtinfo.a ]; then
+    export BASH_TERMCAP_LIB=/usr/lib/x86_64-linux-gnu/libtinfo.a
+fi
 M4_WORKDIR="$CBASH_SRC/m4-build" BASH_TARBALL_ONLY=1 SKIP_ASAN=1 \
     sh bash/build_patched.sh >&2
 install -D -m 0755 build/cdsm-agent /stage/usr/bin/cdsm-agent

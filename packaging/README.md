@@ -55,8 +55,8 @@ via `LISTEN_FDS` et ne recrée pas le socket.
 ## RPM
 
 `ci/build_portable_rpm.sh` compile les binaires dans un conteneur **Debian 11
-(glibc 2.31)** (`buildpack-deps:bullseye`, sans APT) avec OpenSSL et zlib
-statiques, puis empaquette `cbash-1.0.0-1.x86_64.rpm` sur l'hôte avec
+(glibc 2.31)** (`buildpack-deps:bullseye`, sans APT) avec OpenSSL, zlib et
+libtinfo/termcap statiques, puis empaquette `cbash-1.0.0-1.x86_64.rpm` sur l'hôte avec
 `rpmbuild -bb` et `packaging/cbash.spec` (staging prébuilt, payload gzip). Le spec construit le
 shell patché avec `bash/build_patched.sh` et installe `/usr/bin/cbash`,
 `/usr/bin/cdsm-agent`, `/usr/lib64/cbash/sharedvars.so`, la complétion et les
@@ -65,7 +65,8 @@ et l'uploade en Generic Package sur tag. Les RPM sont signés GPG en CI avec la 
 stockée dans les variables protégées `RPM_GPG_PRIVATE_KEY` / `RPM_GPG_KEY_ID`
 (clé publique `packaging/RPM-GPG-KEY-cloud4t0r.asc`, empreinte
 `96212C2ED364CDF09CDD09CAFF491709126ABD7C`). Le paquet requiert une glibc ≥ 2.31
-et `libtinfo.so.6` ; pour une base antérieure, installer depuis les sources.
+(sans dépendance `libtinfo.so.6`) ; pour une base antérieure, installer depuis
+les sources.
 `ci/build_rpm.sh` reste le build RPM natif Fedora pour usage local.
 
 ## Limites

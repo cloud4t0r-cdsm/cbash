@@ -66,6 +66,6 @@ make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
 %changelog
 * Thu Dec 17 2026 Cloud4t0r <superbezo@gmail.com> - 1.0.0-1
 - Release 1.0.0 : GC automatique des tombes, SUBSCRIBE/NOTIFY, reset LWW,
-  RPM portables glibc 2.31 signes.
+  RPM portables glibc 2.31 signes, terminfo statique (compatible Fedora/Rocky 9).
 * Tue Dec 15 2026 Cloud4t0r <superbezo@gmail.com> - 0.1.0-1
 - Initial RPM package

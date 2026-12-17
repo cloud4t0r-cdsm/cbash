@@ -82,7 +82,13 @@ mkdir "$WORK/build"
 (
     cd "$WORK/build"
     ../bash-5.3/configure --with-bash-malloc=no >/dev/null
-    make -j"$JOBS" >/dev/null
+    if [ -n "${BASH_TERMCAP_LIB:-}" ]; then
+        # Liaison termcap/tinfo statique (RPM portable : pas de dépendance
+        # versionnée libtinfo.so.6(...) propre à Debian).
+        make -j"$JOBS" TERMCAP_LIB="$BASH_TERMCAP_LIB" >/dev/null
+    else
+        make -j"$JOBS" >/dev/null
+    fi
 )
 
 cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \

@@ -42,8 +42,8 @@ prendre en compte pour le GC.
 Résumé :
 
 ```sh
-# RPM portables (glibc >= 2.31, OpenSSL/zlib statiques ; artifacts de pipeline
-# ou Generic Packages sur tag) — sinon installation depuis les sources
+# RPM portables (glibc >= 2.31, OpenSSL/zlib/terminfo statiques ; artifacts de
+# pipeline ou Generic Packages sur tag) — sinon installation depuis les sources
 sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm ./cbash-1.0.0-1.x86_64.rpm
 
 # ou depuis les sources

@@ -18,7 +18,10 @@ make check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
 
 Le script clone le tag Savannah `bash-5.3` (repli automatique sur l'archive
 officielle GNU si Savannah renvoie une erreur réseau), applique les patchs
-officiels GNU `bash53-001..015` (`patch -p0`), applique
+officiels GNU `bash53-001..015` (`patch -p0`). Les archives et patchs sont
+téléchargés avec repli sur des miroirs GNU (FAU, IBCP, Dogado, NLUUG) si
+`ftp.gnu.org` / `ftpmirror.gnu.org` sont inaccessibles ; surcharge possible via
+`BASH_TARBALLS` et `PATCH_BASES`. Le script applique
 `bash/cbash-cluster.patch` (`-p1`), compile bash et `sharedvars.so` contre les
 en-têtes patchés, et crée le lien `build/cbash`. `cbash --version` affiche
 `cbash 1.0.0@cloud4t0r` en plus de la version GNU bash.

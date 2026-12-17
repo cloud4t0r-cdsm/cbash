@@ -12,10 +12,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${M4_WORKDIR:-/tmp/cbash-m4}"
 BASH_TAG="${BASH_TAG:-bash-5.3}"
 BASH_REPO="${BASH_REPO:-https://git.savannah.gnu.org/git/bash.git}"
-BASH_TARBALL="${BASH_TARBALL:-https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz}"
-BASH_TARBALL_FALLBACK="${BASH_TARBALL_FALLBACK:-https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz}"
-PATCH_BASE="${PATCH_BASE:-https://ftp.gnu.org/gnu/bash/bash-5.3-patches}"
-PATCH_BASE_FALLBACK="${PATCH_BASE_FALLBACK:-https://ftpmirror.gnu.org/bash/bash-5.3-patches}"
+# Miroirs GNU de repli si ftp.gnu.org / ftpmirror.gnu.org sont inaccessibles.
+# Surcharge : BASH_TARBALLS="url1 url2 ..." et PATCH_BASES="url1 url2 ...".
+BASH_TARBALLS="${BASH_TARBALLS:-${BASH_TARBALL:-https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz} ${BASH_TARBALL_FALLBACK:-https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz} https://ftp.fau.de/gnu/bash/bash-5.3.tar.gz https://mirror.ibcp.fr/pub/gnu/bash/bash-5.3.tar.gz https://mirror.dogado.de/gnu/bash/bash-5.3.tar.gz https://ftp.nluug.nl/gnu/bash/bash-5.3.tar.gz}"
+PATCH_BASES="${PATCH_BASES:-${PATCH_BASE:-https://ftp.gnu.org/gnu/bash/bash-5.3-patches} ${PATCH_BASE_FALLBACK:-https://ftpmirror.gnu.org/bash/bash-5.3-patches} https://ftp.fau.de/gnu/bash/bash-5.3-patches https://mirror.ibcp.fr/pub/gnu/bash/bash-5.3-patches https://mirror.dogado.de/gnu/bash/bash-5.3-patches https://ftp.nluug.nl/gnu/bash/bash-5.3-patches}"
 JOBS="${JOBS:-4}"
 
 if [ ! -f "$ROOT/build/libcbashvars.a" ]; then
@@ -27,10 +27,23 @@ rm -rf "$WORK"
 mkdir -p "$WORK/gnu-patches"
 cd "$WORK"
 
+fetch_first() {
+    _out="$1"
+    _max="$2"
+    shift 2
+    for _url in "$@"; do
+        if curl -fsS --connect-timeout 8 --max-time "$_max" -o "$_out" "$_url"; then
+            return 0
+        fi
+        echo "build_patched: echec $_url" >&2
+    done
+    return 1
+}
+
 fetch_bash_tarball() {
-    if ! curl -fsS -o bash-5.3.tar.gz "$BASH_TARBALL"; then
-        curl -fsS -o bash-5.3.tar.gz "$BASH_TARBALL_FALLBACK"
-    fi
+    # shellcheck disable=SC2086
+    fetch_first bash-5.3.tar.gz 180 $BASH_TARBALLS
+    rm -rf bash-5.3
     mkdir bash-5.3
     tar -xzf bash-5.3.tar.gz -C bash-5.3 --strip-components=1
 }
@@ -47,9 +60,13 @@ fi
 i=1
 while [ "$i" -le 15 ]; do
     n=$(printf '%03d' "$i")
-    if ! curl -fsS -o "gnu-patches/bash53-$n" "$PATCH_BASE/bash53-$n"; then
-        curl -fsS -o "gnu-patches/bash53-$n" "$PATCH_BASE_FALLBACK/bash53-$n"
-    fi
+    # Construit la liste des URLs de patch à partir des bases de miroirs.
+    set --
+    # shellcheck disable=SC2086
+    for _base in $PATCH_BASES; do
+        set -- "$@" "$_base/bash53-$n"
+    done
+    fetch_first "gnu-patches/bash53-$n" 30 "$@"
     patch -p0 -d bash-5.3 < "gnu-patches/bash53-$n"
     i=$((i + 1))
 done

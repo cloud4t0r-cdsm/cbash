@@ -32,7 +32,8 @@ fetch_first() {
     _max="$2"
     shift 2
     for _url in "$@"; do
-        if curl -fsS --connect-timeout 8 --max-time "$_max" -o "$_out" "$_url"; then
+        if curl -fsSL --connect-timeout 8 --max-time "$_max" -o "$_out" "$_url" \
+                && [ -s "$_out" ]; then
             return 0
         fi
         echo "build_patched: echec $_url" >&2

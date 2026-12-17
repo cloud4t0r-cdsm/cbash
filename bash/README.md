@@ -21,7 +21,7 @@ officielle GNU si Savannah renvoie une erreur réseau), applique les patchs
 officiels GNU `bash53-001..015` (`patch -p0`), applique
 `bash/cbash-cluster.patch` (`-p1`), compile bash et `sharedvars.so` contre les
 en-têtes patchés, et crée le lien `build/cbash`. `cbash --version` affiche
-`cbash 0.1.0@cloud4t0r` en plus de la version GNU bash.
+`cbash 1.0.0@cloud4t0r` en plus de la version GNU bash.
 
 Le patch ajoute :
 

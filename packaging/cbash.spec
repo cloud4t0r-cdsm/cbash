@@ -3,7 +3,7 @@
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 
 Name:           cbash
-Version:        0.1.0
+Version:        1.0.0
 # Release générique : pas de balise de distribution, fichier sans suffixe .fcXX.
 Release:        1
 Summary:        Shared bash variables over libcdsm
@@ -64,5 +64,8 @@ make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
 %{_unitdir}/cbash-agent@.socket
 
 %changelog
+* Thu Dec 17 2026 Cloud4t0r <superbezo@gmail.com> - 1.0.0-1
+- Release 1.0.0 : GC automatique des tombes, SUBSCRIBE/NOTIFY, reset LWW,
+  RPM portables glibc 2.31 signes.
 * Tue Dec 15 2026 Cloud4t0r <superbezo@gmail.com> - 0.1.0-1
 - Initial RPM package

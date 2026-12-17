@@ -13,7 +13,7 @@ Le pipeline GitLab produit deux RPM dans les artifacts (`expire_in: never`) du
 job `rpm-job` :
 
 - `libcdsm-1.0.0-1.x86_64.rpm` (projet `cdsm/libcdsm`) ;
-- `cbash-0.1.0-1.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
+- `cbash-1.0.0-1.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
   shell `cbash`, l'agent `cdsm-agent`, le builtin `sharedvars.so`, la
   complétion et les unités systemd.
 
@@ -23,12 +23,11 @@ paquets puis :
 
 ```sh
 sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
-                 ./cbash-0.1.0-1.x86_64.rpm
+                 ./cbash-1.0.0-1.x86_64.rpm
 # ou : sudo rpm -Uvh ... puis sudo ldconfig
 ```
 
-> Les paquets de test ne sont pas signés GPG ; `dnf --nogpgcheck` peut être
-> nécessaire.
+> Les paquets CI sont **signés GPG** (voir ci-dessous).
 >
 > Les paquets CI sont **portables** : construits dans une base **Debian 11
 > (glibc 2.31)** avec **OpenSSL et zlib liés statiquement**. Ils ne dépendent
@@ -37,6 +36,27 @@ sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
 > `libtinfo.so.6` pour `cbash`. Pour une glibc antérieure (RHEL/Rocky 8,
 > Debian 10…) ou une libc non-glibc, **installer depuis les sources** dans
 > l'environnement cible (section 4).
+
+### Vérification de la signature RPM
+
+Les RPM `libcdsm` et `cbash` sont signés par la clé `Cloud4t0r RPM Signing
+<superbezo@gmail.com>` :
+
+- empreinte : `96212C2ED364CDF09CDD09CAFF491709126ABD7C` ;
+- validité : jusqu'au 2029-12-31 ;
+- clé publique dans les dépôts : `packaging/RPM-GPG-KEY-cloud4t0r.asc`.
+
+Avant d'installer :
+
+```sh
+curl -fsSL https://gitlab.cloud4t0r.freeddns.org/cdsm/libcdsm/-/raw/main/packaging/RPM-GPG-KEY-cloud4t0r.asc \
+    | sudo rpm --import -
+rpm --checksig ./libcdsm-1.0.0-1.x86_64.rpm ./cbash-1.0.0-1.x86_64.rpm
+```
+
+La clé est aussi installée par `libcdsm` dans
+`/usr/share/keyrings/RPM-GPG-KEY-cloud4t0r.asc`. Sans clé importée, `dnf`
+peut demander de confirmer ou nécessiter `--nogpgcheck` (non recommandé).
 
 ### Configuration de l'agent (systemd)
 
@@ -221,7 +241,7 @@ Pour le shell de dev, l'auto-chargement utilise d'abord `$CBASH_BUILTIN`
 ```sh
 "$M4_CBASH" --version
 # GNU bash, version 5.3.15(1)-release (...)
-# cbash 0.1.0@cloud4t0r
+# cbash 1.0.0@cloud4t0r
 ```
 
 ## 5. Tombes, GC automatique et remise à zéro
@@ -295,4 +315,6 @@ et `make check-m4`.
   pendant une commande déjà en cours.
 - `shared_sync` ou `shared_get` : ces commandes n'existent pas dans cbash ;
   utiliser directement la variable (`$FOO`) ou `shared_list`/`shared_status`.
-- Paquets RPM : `dnf --nogpgcheck install ./libcdsm-*.rpm ./cbash-*.rpm`.
+- Vérification RPM : importer `packaging/RPM-GPG-KEY-cloud4t0r.asc` avec
+  `rpm --import`, puis `rpm --checksig ./libcdsm-1.0.0-1.x86_64.rpm`
+  (empreinte `96212C2ED364CDF09CDD09CAFF491709126ABD7C`).

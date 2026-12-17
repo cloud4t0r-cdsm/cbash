@@ -82,7 +82,7 @@ variables de `paths.env` → **31 assertions PASS**.
 
 `make check-m4 M4_BASH=... M4_SHAREDVARS=...` vérifie notamment :
 
-- `cbash --version` affiche `cbash 0.1.0@cloud4t0r` en plus de GNU bash ;
+- `cbash --version` affiche `cbash 1.0.0@cloud4t0r` en plus de GNU bash ;
 - chargement automatique du builtin par `CBASH_BUILTIN` (aucun `enable -f`) ;
 - absence de `shared_sync` et `shared_get` ;
 - `declare -C FOO=bar` déclenche SET, `declare -p` affiche `C`, `FOO=...`

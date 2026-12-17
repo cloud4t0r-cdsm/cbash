@@ -138,3 +138,7 @@ mkdir -p "$ROOT/rpm"
 rm -f "$ROOT"/rpm/cbash-*.rpm
 cp "$TMP"/top/RPMS/x86_64/cbash-*.rpm "$ROOT/rpm/"
 ls -l "$ROOT"/rpm/cbash-*.rpm
+if [ -n "${RPM_GPG_PRIVATE_KEY:-}" ] || [ "${RPM_SIGN_REQUIRED:-0}" = "1" ] || \
+   [ "${CI_COMMIT_BRANCH:-}" = "main" ] || [ -n "${CI_COMMIT_TAG:-}" ]; then
+    "$ROOT/ci/sign_rpm.sh" "$ROOT"/rpm/cbash-*.rpm
+fi

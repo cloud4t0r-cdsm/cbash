@@ -334,7 +334,7 @@ index 762d77a..7ec3989 100644
  
  #include "bashintl.h"
  
-+#define CBASH_VERSION "0.1.0"
++#define CBASH_VERSION "1.0.0"
 +
  extern char *shell_name;
  

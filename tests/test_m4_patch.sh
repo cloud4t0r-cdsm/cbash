@@ -53,8 +53,8 @@ run_bash() {
 CBASH_BIN="$(dirname "$BASH_BIN")/cbash"
 [ -x "$CBASH_BIN" ] || CBASH_BIN="$BASH_BIN"
 out=$("$CBASH_BIN" --version) || true
-ck "$( printf '%s\n' "$out" | grep -q '^cbash 0\.1\.0@cloud4t0r$' && echo 0 || echo 1 )" \
-   "cbash --version affiche cbash 0.1.0@cloud4t0r"
+ck "$( printf '%s\n' "$out" | grep -q '^cbash 1\.0\.0@cloud4t0r$' && echo 0 || echo 1 )" \
+   "cbash --version affiche cbash 1.0.0@cloud4t0r"
 ck "$( printf '%s\n' "$out" | grep -q '^GNU bash, version ' && echo 0 || echo 1 )" \
    "cbash --version conserve la version GNU bash"
 

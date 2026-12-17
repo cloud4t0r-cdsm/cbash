@@ -5,7 +5,7 @@ marquées `declare -C` sont partagées automatiquement entre sessions et
 machines, au-dessus de la bibliothèque de transport
 [`libcdsm`](../libcdsm) (dépôt `cdsm/libcdsm`).
 
-**Statut : M4 livré (2026-12-15).** Le projet ne propose que le shell cbash :
+**Statut : v1.0.0 (release 2026-12-17).** Le projet ne propose que le shell cbash :
 pas de chargement de builtins dans un bash standard, pas de commandes
 `shared_sync` ni `shared_get` — la synchronisation et la lecture sont
 automatiques.
@@ -21,7 +21,7 @@ automatiques.
 - **M4** : patch bash `bash/cbash-cluster.patch` intégré à un shell `cbash`,
   attribut `declare -C`, hooks SET/UNSET, synchronisation automatique
   (prompt + commandes non interactives), chargement automatique du builtin,
-  `cbash --version` affiche `cbash 0.1.0@cloud4t0r`.
+  `cbash --version` affiche `cbash 1.0.0@cloud4t0r`.
 
 GC des tombes : automatique avec TTL configurable (`CBASH_TOMBSTONE_TTL_S`,
 défaut 7 jours, intervalle `CBASH_GC_INTERVAL_S`, défaut 60 s) et purge
@@ -44,7 +44,7 @@ Résumé :
 ```sh
 # RPM portables (glibc >= 2.31, OpenSSL/zlib statiques ; artifacts de pipeline
 # ou Generic Packages sur tag) — sinon installation depuis les sources
-sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm ./cbash-0.1.0-1.x86_64.rpm
+sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm ./cbash-1.0.0-1.x86_64.rpm
 
 # ou depuis les sources
 cd ../libcdsm && ./autoregenere.sh && cd build && sudo make install && sudo ldconfig
@@ -183,7 +183,7 @@ deleted_at, name, value), entiers little-endian. Une tombe a `flags=1` et `value
 (`check-agent`, `check-auth`, `check-socket`, `check-transport`),
 `m4-bash-patch-job` (construit bash patché depuis Savannah + patchs GNU, puis
 `make check-m4` et `make check-asan-m4`) et `rpm-job` (construit
-`cbash-0.1.0-1.x86_64.rpm` dans `rpm/`, artifact `expire_in: never`,
+`cbash-1.0.0-1.x86_64.rpm` (signé GPG, clé publique dans `packaging/RPM-GPG-KEY-cloud4t0r.asc`) dans `rpm/`, artifact `expire_in: never`,
 et l'uploade en Generic Package sur tag). Le RPM contient le shell `cbash`,
 l'agent, le builtin compilé contre les en-têtes patchés, la complétion et les
 unités systemd.
@@ -195,7 +195,7 @@ Pipelines antérieurs : **293**, **297**, **299** (3/3, tests M0/M2),
 **311** (4/4, M4), **321** et **323** (6/6, RPM + docs), **326** (6/6,
 passage « cbash only » : M4 25 assertions, RPM avec `cbash`). Les RPM sont
 désormais nommés sans `.fcXX` (`libcdsm-1.0.0-1.x86_64.rpm`,
-`cbash-0.1.0-1.x86_64.rpm`).
+`cbash-1.0.0-1.x86_64.rpm`).
 
 ## Dépendances
 

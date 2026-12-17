@@ -185,7 +185,9 @@ static void sharedvars_install_hook(void) {
 
 static int apply_local(const char *name, const char *value) {
     applying_remote++;
-    SHELL_VAR *v = bind_variable(name, value, 0);
+    /* Cast pour les en-têtes bash plus anciens (ex. bash-builtins 5.1 Debian)
+       qui déclarent la valeur en char * ; bash 5.3 accepte const char *. */
+    SHELL_VAR *v = bind_variable(name, (char *)value, 0);
     if (!v) {
         applying_remote--;
         builtin_error("impossible de definir la variable locale %s", name);

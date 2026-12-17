@@ -22,7 +22,7 @@ else
 CDSM_RPATH_FLAG :=
 endif
 CDSM_LIBS := -L$(CDSM_LIBDIR) -lcdsm $(CDSM_RPATH_FLAG) \
-	-lssl -lcrypto -lz -lpthread
+	$(LDFLAGS) -lssl -lcrypto -lz -lpthread
 
 PREFIX   ?= /usr/local
 BINDIR   ?= $(PREFIX)/bin

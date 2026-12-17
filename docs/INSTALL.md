@@ -198,8 +198,12 @@ Voir `libcdsm/INSTALL.md` pour les prérequis et le RPM.
 
 ### cbash (shell patché + agent)
 
-Prérequis (Fedora) : `gcc make bash-devel patch curl git` (et les dépendances
-de libcdsm).
+Prérequis : `gcc make patch curl git` et les en-têtes bash
+(`bash-devel` sur Fedora, `bash-builtins` sur Debian/Ubuntu), plus les
+dépendances de libcdsm (OpenSSL ≥ 3.2 avec Argon2id, zlib, autoconf ≥ 2.69,
+automake, libtool). Si la distribution fournit OpenSSL < 3.2 (Debian 10/11/12,
+Ubuntu 22.04…), suivre la recette OpenSSL 3.5.4 de `libcdsm/INSTALL.md` et
+exporter `CPPFLAGS`/`LDFLAGS`/`LIBS` avant les deux compilations.
 
 ```sh
 git clone https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash.git
@@ -220,10 +224,15 @@ sudo make install-systemd SYSTEMD_UNIT_DIR=/usr/lib/systemd/system
 sudo ldconfig
 ```
 
-`build_patched.sh` clone le tag Savannah `bash-5.3` (avec repli tarball GNU si
-Savannah est indisponible), applique les patchs officiels GNU
-`bash53-001..015` puis `bash/cbash-cluster.patch`, compile bash et le builtin
-`sharedvars.so` contre les en-têtes patchés.
+`build_patched.sh` clone le tag Savannah `bash-5.3` (avec repli tarball GNU et
+miroirs GNU de repli si Savannah/ftp.gnu.org sont indisponibles), applique les
+patchs officiels GNU `bash53-001..015` puis `bash/cbash-cluster.patch`,
+compile bash et le builtin `sharedvars.so` contre les en-têtes patchés.
+
+> Matrice validée le 2026-12-17 : RPM portables sur Fedora 44 (glibc 2.43) et
+> Rocky Linux 9.9 (glibc 2.34) ; installation depuis les sources sur Debian 10
+> (glibc 2.28), Debian 11 (glibc 2.31) et Ubuntu 22.04 (glibc 2.35), avec
+> OpenSSL 3.5.4 statique pour ces trois dernières.
 
 En dev sans installation :
 

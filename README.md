@@ -39,6 +39,75 @@ prendre en compte pour le GC.
 **Procédure complète (RPM x86_64, sources, systemd, exemples) :
 [`docs/INSTALL.md`](docs/INSTALL.md).**
 
+### Installation automatique : `install.sh`
+
+Un installateur interactif et coloré (bannière `cloud4t0r / cbash`, animation
+de chargement) gère l'installation ou la mise à jour complète :
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cloud4t0r-cdsm/cbash/main/install.sh | bash
+```
+
+Ou, plus prudent, télécharger puis lire avant d'exécuter :
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/cloud4t0r-cdsm/cbash/main/install.sh
+less install.sh
+bash install.sh
+```
+
+Le script (à lancer avec `sudo`/root, ou il demandera `sudo`) :
+
+- **détecte la machine** (architecture, OS, libc/glibc, paquets) et choisit :
+  - les **RPM portables GitHub Releases** (`libcdsm` + `cbash`) si x86_64,
+    glibc ≥ 2.31 et distribution RPM avec `dnf`/`yum` (Fedora, RHEL/Rocky 9+...) :
+    clé GPG importée, signatures `rpm --checksig` vérifiées, installation ou
+    **mise à jour** via `dnf`/`yum`/`rpm` ;
+  - sinon, la **compilation depuis les sources GitHub** : dépendances de build,
+    OpenSSL 3.5.4 statique construit automatiquement si l'OpenSSL système n'a
+    pas Argon2id, `libcdsm`, puis `cbash` + GNU bash 5.3.15 patché + builtin ;
+- détecte si `cbash` est déjà installé et effectue une **mise à jour** ;
+- demande ensuite les **paramètres du cluster CDSM** avec des valeurs par
+  défaut (Entrée pour accepter) :
+  - nom du cluster (`moncluster`),
+  - token (réutilisé si existant, sinon généré automatiquement en 64 hex),
+  - CIDR (détecté depuis le réseau local, ex. `192.168.1.0/24`),
+  - port TCP (`9000`),
+  - budget de la table (`1048576` octets),
+  - options avancées optionnelles (timeout de synchro, intervalle GC, TTL des
+    tombstones) ;
+- écrit `/etc/cbash/<cluster>.env` en `0600 root:root`, crée le groupe `cdsm`
+  et le compte `cdsm-agent`, ajoute l'utilisateur au groupe `cdsm` (proposé) ;
+- installe et **lance le service** avec démarrage automatique au boot :
+  - **systemd** : `cbash-agent@<cluster>.socket` + `cbash-agent@<cluster>.service`
+    (`systemctl enable --now`, tmpfiles `/run/cbash`) ;
+  - **OpenRC** : `/etc/init.d/cbash-agent-<cluster>` + `rc-update` ;
+  - **SysV init** : `/etc/init.d/cbash-agent-<cluster>` + `update-rc.d`/`chkconfig` ;
+  - sans gestionnaire d'init : lanceur manuel `/usr/local/sbin/cbash-agent-<cluster>`.
+
+À la fin, il affiche le résumé et la commande à utiliser :
+
+```sh
+export CBASH_SOCKET=/run/cbash/<cluster>.sock
+exec cbash
+```
+
+Options utiles :
+
+```sh
+bash install.sh --help
+bash install.sh --version v1.0.0        # version GitHub à installer
+bash install.sh --from-rpm              # forcer les RPM
+bash install.sh --from-source           # forcer les sources
+bash install.sh --no-config             # installer sans configurer de cluster
+bash install.sh --cluster prod --cidr 10.0.0.0/24 --port 9100 --budget 2097152
+bash install.sh --non-interactive       # valeurs par défaut
+bash install.sh --plain                 # sans couleurs ni animations
+```
+
+> Le script est disponible publiquement dans le miroir GitHub :
+> [`cloud4t0r-cdsm/cbash/install.sh`](https://github.com/cloud4t0r-cdsm/cbash/blob/main/install.sh).
+
 Résumé :
 
 ```sh

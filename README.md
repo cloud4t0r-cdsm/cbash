@@ -76,8 +76,12 @@ Le script (à lancer avec `sudo`/root, ou il demandera `sudo`) :
   - budget de la table (`1048576` octets),
   - options avancées optionnelles (timeout de synchro, intervalle GC, TTL des
     tombstones) ;
-- écrit `/etc/cbash/<cluster>.env` en `0600 root:root`, crée le groupe `cdsm`
-  et le compte `cdsm-agent`, ajoute l'utilisateur au groupe `cdsm` (proposé) ;
+- propose soit le cluster par défaut **`moncluster`**, soit un nom de cluster
+  personnalisé (ou `--cluster NAME` en non-interactif) ;
+- écrit `/etc/cbash/<cluster>.env` en `0600 root:root` (répertoire `/etc/cbash`
+  en `0750 root:cdsm` pour que `cbash` puisse lister les clusters), crée le
+  groupe `cdsm` et le compte `cdsm-agent`, ajoute l'utilisateur au groupe `cdsm`
+  (proposé) ;
 - installe et **lance le service** avec démarrage automatique au boot :
   - **systemd** : `cbash-agent@<cluster>.socket` + `cbash-agent@<cluster>.service`
     (`systemctl enable --now`, tmpfiles `/run/cbash`) ;
@@ -201,6 +205,27 @@ cbash
 echo "$FOO"               # valeur à jour
 FOO=nouvelle              # propagée
 ```
+
+### Sélection automatique du cluster (`CBASH_SOCKET`)
+
+Au démarrage de `cbash`, si la variable `CBASH_SOCKET` n'est pas définie :
+
+- s'il existe **exactement un** fichier `/etc/cbash/<cluster>.env`, `cbash`
+  initialise et exporte automatiquement
+  `CBASH_SOCKET=/run/cbash/<cluster>.sock` ;
+- s'il existe **zéro ou plusieurs** fichiers `/etc/cbash/*.env`, `CBASH_SOCKET`
+  reste non définie. Si `declare -C` est utilisé (ou une commande de cluster),
+  un message d'erreur explicite liste les clusters disponibles dans
+  `/etc/cbash` et indique la valeur à définir, par exemple :
+  ```text
+  sharedvars: CBASH_SOCKET non defini — clusters disponibles dans /etc/cbash : moncluster, prod
+  sharedvars: definir CBASH_SOCKET=/run/cbash/<cluster>.sock (ex. export CBASH_SOCKET=/run/cbash/moncluster.sock) puis relancer cbash
+  ```
+- si `CBASH_SOCKET` est explicitement définie, elle est toujours prioritaire.
+
+Le répertoire `/etc/cbash` est en `0750 root:cdsm` (les fichiers `.env` restent
+en `0600 root:root`) pour que les membres du groupe `cdsm` puissent lister les
+clusters disponibles sans lire les secrets.
 
 ## Architecture retenue
 

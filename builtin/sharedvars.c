@@ -27,6 +27,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <limits.h>
+#include <sys/stat.h>
 
 #include "cbash_client.h"
 #include "cbash_rpc.h"
@@ -51,6 +54,104 @@ typedef void (*cbash_prompt_hook_t)(void);
 extern void cbash_set_var_hook(cbash_var_hook_t fn);
 extern void cbash_set_prompt_hook(cbash_prompt_hook_t fn);
 #endif
+
+#define CBASH_CONFIG_DIR "/etc/cbash"
+#define CBASH_RUN_DIR "/run/cbash"
+#define CBASH_MAX_CLUSTERS 64
+
+/* Liste les fichiers /etc/cbash/<cluster>.env (hors dotfiles).
+ * Retourne le nombre de clusters, ou -1 si le repertoire est illisible. */
+static int cbash_collect_clusters(char names[][NAME_MAX + 1], int max)
+{
+    DIR *dir = opendir(CBASH_CONFIG_DIR);
+    if (!dir)
+        return -1;
+    int count = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        const char *n = de->d_name;
+        if (n[0] == '.')
+            continue;
+        size_t len = strlen(n);
+        if (len <= 4 || strcmp(n + len - 4, ".env") != 0)
+            continue;
+        char path[PATH_MAX];
+        int r = snprintf(path, sizeof(path), "%s/%s", CBASH_CONFIG_DIR, n);
+        if (r < 0 || (size_t)r >= sizeof(path))
+            continue;
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+        size_t clen = len - 4;
+        if (clen > NAME_MAX)
+            clen = NAME_MAX;
+        if (count < max) {
+            memcpy(names[count], n, clen);
+            names[count][clen] = '\0';
+        }
+        count++;
+    }
+    closedir(dir);
+    return count;
+}
+
+static int cbash_cluster_cmp(const void *a, const void *b)
+{
+    return strcmp((const char *)a, (const char *)b);
+}
+
+static void cbash_report_missing_socket(void)
+{
+    char names[CBASH_MAX_CLUSTERS][NAME_MAX + 1];
+    int n = cbash_collect_clusters(names, CBASH_MAX_CLUSTERS);
+    if (n > 0) {
+        int shown = n < CBASH_MAX_CLUSTERS ? n : CBASH_MAX_CLUSTERS;
+        qsort(names, (size_t)shown, sizeof(names[0]), cbash_cluster_cmp);
+        fprintf(stderr, "sharedvars: CBASH_SOCKET non defini — clusters disponibles dans %s :",
+                CBASH_CONFIG_DIR);
+        int i;
+        for (i = 0; i < shown; i++)
+            fprintf(stderr, "%s %s", i == 0 ? "" : ",", names[i]);
+        if (n > shown)
+            fprintf(stderr, ", ...");
+        fputc('\n', stderr);
+        fprintf(stderr, "sharedvars: definir CBASH_SOCKET=%s/<cluster>.sock "
+                        "(ex. export CBASH_SOCKET=%s/%s.sock) puis relancer cbash\n",
+                CBASH_RUN_DIR, CBASH_RUN_DIR, names[0]);
+    } else if (n == 0) {
+        fprintf(stderr, "sharedvars: CBASH_SOCKET non defini — aucun cluster configure dans %s\n",
+                CBASH_CONFIG_DIR);
+        fprintf(stderr, "sharedvars: definir CBASH_SOCKET=%s/<cluster>.sock\n",
+                CBASH_RUN_DIR);
+    } else {
+        fprintf(stderr, "sharedvars: CBASH_SOCKET non defini — impossible de lister %s "
+                        "(permissions ?)\n", CBASH_CONFIG_DIR);
+        fprintf(stderr, "sharedvars: definir CBASH_SOCKET=%s/<cluster>.sock\n",
+                CBASH_RUN_DIR);
+    }
+}
+
+/* Si CBASH_SOCKET n'est pas defini et qu'il existe exactement un fichier
+ * /etc/cbash/<cluster>.env, selectionne automatiquement le socket du cluster. */
+static void cbash_init_default_socket(void)
+{
+    const char *p = getenv("CBASH_SOCKET");
+    if (p && *p)
+        return;
+    char names[CBASH_MAX_CLUSTERS][NAME_MAX + 1];
+    int n = cbash_collect_clusters(names, CBASH_MAX_CLUSTERS);
+    if (n != 1)
+        return;
+    char path[PATH_MAX];
+    int r = snprintf(path, sizeof(path), "%s/%s.sock", CBASH_RUN_DIR, names[0]);
+    if (r < 0 || (size_t)r >= sizeof(path))
+        return;
+    if (setenv("CBASH_SOCKET", path, 1) != 0)
+        return;
+    SHELL_VAR *v = bind_variable("CBASH_SOCKET", path, 0);
+    if (v)
+        set_auto_export(v);
+}
 
 static const char *agent_socket(void) {
     const char *p = getenv("CBASH_SOCKET");
@@ -150,7 +251,11 @@ static int sub_drain(void) {
 static void sharedvars_var_hook(int kind, const char *name, const char *value) {
     if (applying_remote) return;
     const char *sock = agent_socket();
-    if (!sock || !name) return;
+    if (!sock) {
+        cbash_report_missing_socket();
+        return;
+    }
+    if (!name) return;
     int fd = cbash_rpc_connect(sock);
     if (fd < 0) {
         fprintf(stderr, "sharedvars: agent injoignable sur %s\n", sock);
@@ -178,6 +283,7 @@ extern void cbash_set_var_hook(cbash_var_hook_t fn);
 extern void cbash_set_prompt_hook(cbash_prompt_hook_t fn);
 __attribute__((constructor))
 static void sharedvars_install_hook(void) {
+    cbash_init_default_socket();
     cbash_set_var_hook(sharedvars_var_hook);
     cbash_set_prompt_hook(sharedvars_prompt_hook);
 }
@@ -211,7 +317,7 @@ int shared_export_builtin(WORD_LIST *list) {
     }
     const char *sock = agent_socket();
     if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);
@@ -255,7 +361,7 @@ int shared_unset_builtin(WORD_LIST *list) {
     }
     const char *sock = agent_socket();
     if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);
@@ -288,7 +394,7 @@ int shared_status_builtin(WORD_LIST *list) {
     }
     const char *sock = agent_socket();
     if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);
@@ -316,7 +422,7 @@ int shared_list_builtin(WORD_LIST *list) {
     }
     const char *sock = agent_socket();
     if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);
@@ -357,7 +463,7 @@ int shared_list_builtin(WORD_LIST *list) {
 static int do_sync(int quiet) {
     const char *sock = agent_socket();
     if (!sock) {
-        if (!quiet) builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        if (!quiet) cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);
@@ -449,7 +555,7 @@ static int do_sync(int quiet) {
 
 static int do_sync_if_needed(int quiet) {
     if (!agent_socket()) {
-        if (!quiet) builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        if (!quiet) cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     if (sub_ensure() != 0) {
@@ -484,7 +590,7 @@ int shared_reset_builtin(WORD_LIST *list) {
     }
     const char *sock = agent_socket();
     if (!sock) {
-        builtin_error("CBASH_SOCKET non defini (agent cdsm-agent non configure)");
+        cbash_report_missing_socket();
         return EXECUTION_FAILURE;
     }
     int fd = cbash_rpc_connect(sock);

@@ -1121,14 +1121,27 @@ configure_cluster() {
         printf '  %sQuelques questions pour façonner ton cluster (Entrée = valeur proposée).%s\n\n' "$D" "$R"
     fi
     local cluster_input
-    CLUSTER="${OPT_CLUSTER:-moncluster}"
-    ask_value "Nom du cluster" "$CLUSTER" cluster_input
-    if ! validate_cluster_name "$cluster_input"; then
-        [ "$INTERACTIVE" -eq 1 ] || die "nom de cluster invalide : $cluster_input"
-        while ! validate_cluster_name "$cluster_input"; do
-            warn "nom invalide (lettres, chiffres, . _ - uniquement)"
-            ask_value "Nom du cluster" "$CLUSTER" cluster_input
-        done
+    local default_cluster="moncluster"
+    if [ -n "$OPT_CLUSTER" ]; then
+        validate_cluster_name "$OPT_CLUSTER" || die "nom de cluster invalide : $OPT_CLUSTER"
+        cluster_input="$OPT_CLUSTER"
+    elif [ "$INTERACTIVE" -eq 1 ]; then
+        if ask_yes_no "Utiliser le cluster par défaut '${default_cluster}' ?" "o"; then
+            cluster_input="$default_cluster"
+        else
+            ask_value "Nom du cluster personnalisé" "" cluster_input
+            while ! validate_cluster_name "$cluster_input"; do
+                if [ -z "$cluster_input" ]; then
+                    warn "le nom du cluster ne peut pas être vide"
+                else
+                    warn "nom invalide (lettres, chiffres, . _ - uniquement)"
+                fi
+                ask_value "Nom du cluster personnalisé" "" cluster_input
+            done
+        fi
+    else
+        cluster_input="${OPT_CLUSTER:-$default_cluster}"
+        validate_cluster_name "$cluster_input" || die "nom de cluster invalide : $cluster_input"
     fi
     CLUSTER="$cluster_input"
 
@@ -1192,6 +1205,10 @@ configure_cluster() {
     [[ "$gc_s" =~ ^[0-9]+$ ]] || gc_s=60
     [[ "$ttl_s" =~ ^[0-9]+$ ]] || ttl_s=604800
 
+    # Comptes/groupe requis avant de creer /etc/cbash avec le groupe cdsm
+    # (permet a cbash de lister les clusters dans /etc/cbash).
+    ensure_service_accounts
+
     # Ecriture du fichier d'environnement (jamais de token dans les logs/arguments)
     local tmp_env
     tmp_env="$(mktemp)"
@@ -1207,12 +1224,12 @@ CDSM_AGENT_SYNC_TIMEOUT_MS=${sync_ms}
 CBASH_GC_INTERVAL_S=${gc_s}
 CBASH_TOMBSTONE_TTL_S=${ttl_s}
 EOF
-    as_root install -d -m 0750 -o root -g root /etc/cbash
+    as_root install -d -m 0750 -o root -g cdsm /etc/cbash
+    as_root chown root:cdsm /etc/cbash
+    as_root chmod 0750 /etc/cbash
     as_root install -m 0600 -o root -g root "$tmp_env" "/etc/cbash/${CLUSTER}.env"
     rm -f "$tmp_env"
     ok "configuration écrite : /etc/cbash/${CLUSTER}.env (0600 root:root)"
-
-    ensure_service_accounts
 
     if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && id "$TARGET_USER" >/dev/null 2>&1; then
         if id -nG "$TARGET_USER" 2>/dev/null | tr ' ' '\n' | grep -qx cdsm; then

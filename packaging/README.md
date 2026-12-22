@@ -30,7 +30,7 @@ getent passwd cdsm-agent >/dev/null || \
           --shell /usr/sbin/nologin cdsm-agent
 
 # configuration protégée : le token n'est pas dans la ligne de commande
-install -d -m 0750 -o root -g root /etc/cbash
+install -d -m 0750 -o root -g cdsm /etc/cbash
 install -m 0600 -o root -g root packaging/cbash.env.example /etc/cbash/moncluster.env
 $EDITOR /etc/cbash/moncluster.env
 

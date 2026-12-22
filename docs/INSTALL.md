@@ -67,7 +67,7 @@ sudo useradd --system --gid cdsm --home-dir /var/lib/cbash-agent \
      --shell /usr/sbin/nologin cdsm-agent 2>/dev/null || true
 
 # configuration protégée du cluster (token inaccessible aux utilisateurs)
-sudo install -d -m 0750 -o root -g root /etc/cbash
+sudo install -d -m 0750 -o root -g cdsm /etc/cbash
 sudo install -m 0600 -o root -g root \
      /usr/share/cbash/cbash.env.example /etc/cbash/moncluster.env
 sudoedit /etc/cbash/moncluster.env
@@ -87,8 +87,10 @@ du groupe `cdsm` partagent les variables de ce cluster. Le fichier
 `/etc/cbash/moncluster.env` reste en `0600 root:root` : systemd lit
 `EnvironmentFile=` en tant que manager root avant de lancer l'agent sous
 `cdsm-agent`, donc le token réseau n'est pas lisible par les utilisateurs du
-groupe `cdsm`. Pour une installation existante :
-`sudo chown root:root /etc/cbash/*.env && sudo chmod 0600 /etc/cbash/*.env`.
+groupe `cdsm`. Le répertoire `/etc/cbash` est en `0750 root:cdsm` pour que les
+membres du groupe `cdsm` puissent lister les noms de clusters (sans lire les
+fichiers `.env`). Pour une installation existante :
+`sudo chown root:cdsm /etc/cbash && sudo chmod 0750 /etc/cbash && sudo chown root:root /etc/cbash/*.env && sudo chmod 0600 /etc/cbash/*.env`.
 
 ### Lancer cbash
 
@@ -98,6 +100,17 @@ Indiquer le socket de l'agent (par exemple dans `~/.bashrc`) :
 export CBASH_SOCKET=/run/cbash/moncluster.sock
 exec cbash
 ```
+
+Si `CBASH_SOCKET` n'est pas définie au démarrage et qu'il n'existe **qu'un
+seul** fichier `/etc/cbash/<cluster>.env`, `cbash` sélectionne et exporte
+automatiquement `CBASH_SOCKET=/run/cbash/<cluster>.sock`. S'il existe plusieurs
+clusters (ou aucun), la variable reste non définie ; `declare -C` affiche alors
+une erreur listant les clusters présents dans `/etc/cbash` et la valeur à
+définir (ex. `export CBASH_SOCKET=/run/cbash/moncluster.sock`).
+
+Le répertoire `/etc/cbash` doit être en `0750 root:cdsm` (les fichiers `.env`
+restent en `0600 root:root`) pour que les membres du groupe `cdsm` puissent
+lister les clusters disponibles.
 
 Au démarrage, `cbash` charge automatiquement
 `/usr/lib64/cbash/sharedvars.so` (ou `/usr/lib/cbash/sharedvars.so`) et active
@@ -315,7 +328,11 @@ et `make check-m4`.
 
 ## 6. Dépannage
 
-- `CBASH_SOCKET non defini` : exporter `CBASH_SOCKET` avant de lancer `cbash`.
+- `CBASH_SOCKET non defini` : avec un seul cluster dans `/etc/cbash`, `cbash`
+  le sélectionne automatiquement ; avec 0 ou plusieurs clusters, exporter
+  `CBASH_SOCKET` avant de lancer `cbash` (la liste des clusters disponibles est
+  affichée par `declare -C`). Vérifier que `/etc/cbash` est lisible par le
+  groupe `cdsm` (`0750 root:cdsm`).
 - Connexion refusée : vérifier que l'utilisateur est membre du groupe `cdsm`
   et que `systemctl status cbash-agent@<cluster>.socket` est actif.
 - Variable non mise à jour : vérifier que l'agent est joignable, que les

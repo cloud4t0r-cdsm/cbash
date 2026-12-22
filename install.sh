@@ -27,6 +27,8 @@ VERSION_TAG=""
 NO_CONFIG=0
 NONINTERACTIVE=0
 PLAIN=0
+UNINSTALL=0
+ASSUME_YES=0
 OPT_CLUSTER=""
 OPT_CIDR=""
 OPT_PORT=""
@@ -179,8 +181,11 @@ Options :
   --from-rpm           forcer l'installation par les RPM GitHub
   --from-source        forcer l'installation depuis les sources
   --no-config          installer/mettre a jour sans configurer de cluster
+  --uninstall          desinstaller les services, la configuration et les binaires
+  --yes, -y            confirmer automatiquement une desinstallation
   --non-interactive    utiliser les valeurs par defaut du cluster sans question
-  --cluster NAME       nom du cluster (defaut : moncluster)
+  --cluster NAME       nom du cluster (defaut : moncluster ; avec --uninstall :
+                       ne supprimer que ce cluster)
   --cidr CIDR          CIDR du cluster (defaut : reseau local detecte)
   --port PORT          port TCP du cluster (defaut : 9000)
   --budget OCTETS      budget de la table (defaut : 1048576)
@@ -205,6 +210,10 @@ parse_args() {
                 INSTALL_MODE="source"; shift ;;
             --no-config)
                 NO_CONFIG=1; shift ;;
+            --uninstall)
+                UNINSTALL=1; shift ;;
+            --yes|-y)
+                ASSUME_YES=1; shift ;;
             --non-interactive)
                 NONINTERACTIVE=1; shift ;;
             --cluster)
@@ -1258,6 +1267,226 @@ EOF
 # Main
 # ---------------------------------------------------------------------------
 
+list_configured_clusters() {
+    local f base
+    if as_root test -d /etc/cbash; then
+        # shellcheck disable=SC2016
+        as_root sh -c 'for f in /etc/cbash/*.env; do
+            [ -f "$f" ] || continue
+            b="${f##*/}"
+            printf "%s\n" "${b%.env}"
+        done' 2>/dev/null || true
+    fi
+    for f in /usr/local/sbin/cbash-agent-* \
+             /etc/init.d/cbash-agent-* \
+             /etc/rc.d/init.d/cbash-agent-*; do
+        [ -e "$f" ] || continue
+        base="${f##*/}"
+        printf '%s\n' "${base#cbash-agent-}"
+    done
+}
+
+remove_rpm_packages() {
+    local pkgs=()
+    rpm -q cbash >/dev/null 2>&1 && pkgs+=(cbash)
+    rpm -q libcdsm >/dev/null 2>&1 && pkgs+=(libcdsm)
+    [ "${#pkgs[@]}" -gt 0 ] || return 0
+    if command -v dnf >/dev/null 2>&1; then
+        as_root dnf remove -y "${pkgs[@]}"
+    elif command -v yum >/dev/null 2>&1; then
+        as_root yum remove -y "${pkgs[@]}"
+    else
+        as_root rpm -e "${pkgs[@]}"
+    fi
+}
+
+remove_source_files() {
+    local p
+    for p in \
+        /usr/bin/cbash /usr/bin/cdsm-agent \
+        /usr/lib64/cbash /usr/lib/cbash /usr/local/lib/cbash \
+        /usr/share/cbash \
+        /usr/share/bash-completion/completions/cbash \
+        /usr/local/bin/cdsm_node /usr/local/bin/cdsm_view \
+        /usr/local/include/cdsm \
+        /usr/local/lib/pkgconfig/libcdsm.pc \
+        /usr/local/lib/libcdsm.so /usr/local/lib/libcdsm.a /usr/local/lib/libcdsm.la \
+        /usr/lib/systemd/system/cbash-agent@.service \
+        /usr/lib/systemd/system/cbash-agent@.socket \
+        /lib/systemd/system/cbash-agent@.service \
+        /lib/systemd/system/cbash-agent@.socket \
+        /etc/systemd/system/cbash-agent@.service \
+        /etc/systemd/system/cbash-agent@.socket; do
+        if as_root test -e "$p" || as_root test -L "$p"; then
+            as_root rm -rf "$p"
+        fi
+    done
+    as_root sh -c 'rm -f /usr/local/lib/libcdsm.so.* 2>/dev/null || true'
+    if command -v ldconfig >/dev/null 2>&1; then
+        as_root ldconfig
+    fi
+}
+
+remove_cluster_files() {
+    local cluster="$1"
+    local name="cbash-agent-${cluster}"
+    local script="/etc/init.d/${name}"
+    local script_rc="/etc/rc.d/init.d/${name}"
+    local launcher="/usr/local/sbin/${name}"
+    local pidfile="/run/${name}.pid"
+
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        as_root systemctl disable --now "cbash-agent@${cluster}.service" \
+            "cbash-agent@${cluster}.socket" >/dev/null 2>&1 || true
+        as_root systemctl reset-failed "cbash-agent@${cluster}.service" \
+            "cbash-agent@${cluster}.socket" >/dev/null 2>&1 || true
+    fi
+    if command -v rc-service >/dev/null 2>&1; then
+        as_root rc-service "$name" stop >/dev/null 2>&1 || true
+    fi
+    if command -v rc-update >/dev/null 2>&1; then
+        as_root rc-update del "$name" default >/dev/null 2>&1 || true
+    fi
+    if as_root test -x "$script"; then
+        as_root "$script" stop >/dev/null 2>&1 || true
+    fi
+    if as_root test -x "$script_rc"; then
+        as_root "$script_rc" stop >/dev/null 2>&1 || true
+    fi
+    if command -v update-rc.d >/dev/null 2>&1; then
+        as_root update-rc.d "$name" remove >/dev/null 2>&1 || true
+    fi
+    if command -v chkconfig >/dev/null 2>&1; then
+        as_root chkconfig --del "$name" >/dev/null 2>&1 || true
+    fi
+
+    if as_root test -f "$pidfile"; then
+        local pid i=0
+        pid="$(as_root cat "$pidfile" 2>/dev/null || true)"
+        if [ -n "$pid" ] && as_root kill -0 "$pid" 2>/dev/null; then
+            as_root kill "$pid" 2>/dev/null || true
+            while [ "$i" -lt 30 ] && as_root kill -0 "$pid" 2>/dev/null; do
+                sleep 0.1
+                i=$((i + 1))
+            done
+            as_root kill -9 "$pid" 2>/dev/null || true
+        fi
+        as_root rm -f "$pidfile"
+    fi
+
+    as_root rm -f "$script" "$script_rc" "$launcher" "/etc/cbash/${cluster}.env"
+    as_root rm -f "/run/cbash/${cluster}.sock"
+}
+
+run_uninstall() {
+    section "Désinstallation" "Démontage de cbash / libcdsm"
+    detect_os
+    info "OS : ${OS_NAME} — gestionnaire de paquets : ${PKG_MGR}"
+
+    local all_clusters=() targets=() cluster
+    mapfile -t all_clusters < <(list_configured_clusters | sort -u)
+    if [ -n "$OPT_CLUSTER" ]; then
+        validate_cluster_name "$OPT_CLUSTER" || die "nom de cluster invalide : $OPT_CLUSTER"
+        targets=("$OPT_CLUSTER")
+    elif [ "${#all_clusters[@]}" -gt 0 ]; then
+        targets=("${all_clusters[@]}")
+    fi
+
+    local remaining=0 is_target keep
+    for cluster in "${all_clusters[@]}"; do
+        is_target=0
+        for keep in "${targets[@]}"; do
+            [ "$cluster" = "$keep" ] && is_target=1
+        done
+        [ "$is_target" -eq 0 ] && remaining=$((remaining + 1))
+    done
+    local full_remove=0
+    [ "$remaining" -eq 0 ] && full_remove=1
+
+    local rpm_present=0
+    if command -v rpm >/dev/null 2>&1; then
+        if rpm -q cbash >/dev/null 2>&1 || rpm -q libcdsm >/dev/null 2>&1; then
+            rpm_present=1
+        fi
+    fi
+
+    info "Clusters configurés : ${all_clusters[*]:-(aucun)}"
+    info "Clusters ciblés     : ${targets[*]:-(aucun)}"
+    if [ "$full_remove" -eq 1 ]; then
+        if [ "$rpm_present" -eq 1 ]; then
+            info "Binaires            : suppression des paquets RPM cbash/libcdsm"
+        else
+            info "Binaires            : suppression des fichiers installés depuis les sources"
+        fi
+        info "Service/configuration : suppression complète (compte cdsm-agent, groupe cdsm)"
+    else
+        info "D'autres clusters restent configurés : binaires et compte cdsm-agent conservés"
+    fi
+
+    if [ "$ASSUME_YES" -ne 1 ]; then
+        if [ "$INTERACTIVE" -ne 1 ]; then
+            die "désinstallation non interactive : ajoute --yes pour confirmer"
+        fi
+        if ! ask_yes_no "Confirmer la désinstallation ?" "n"; then
+            info "Désinstallation annulée."
+            return 0
+        fi
+    fi
+
+    for cluster in "${targets[@]}"; do
+        remove_cluster_files "$cluster"
+        ok "cluster ${cluster} : service, socket et configuration supprimés"
+    done
+
+    if [ "$full_remove" -eq 1 ]; then
+        as_root rm -f /etc/tmpfiles.d/cbash.conf
+        as_root rmdir /etc/cbash 2>/dev/null || true
+        as_root rm -rf /run/cbash /var/lib/cbash-agent
+
+        if [ "$rpm_present" -eq 1 ]; then
+            run_spin "Suppression des paquets RPM cbash/libcdsm" remove_rpm_packages
+            ok "paquets RPM cbash/libcdsm supprimés"
+        fi
+        run_spin "Suppression des fichiers et unités installés" remove_source_files
+        ok "binaires, bibliothèques et unités systemd supprimés"
+
+        if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+            as_root systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
+
+        if id cdsm-agent >/dev/null 2>&1; then
+            if command -v userdel >/dev/null 2>&1; then
+                as_root userdel cdsm-agent >/dev/null 2>&1 || true
+            elif command -v deluser >/dev/null 2>&1; then
+                as_root deluser cdsm-agent >/dev/null 2>&1 || true
+            fi
+            if ! id cdsm-agent >/dev/null 2>&1; then
+                ok "compte de service cdsm-agent supprimé"
+            else
+                warn "compte cdsm-agent non supprimé (à retirer manuellement)"
+            fi
+        fi
+        if getent group cdsm >/dev/null 2>&1 || grep -q '^cdsm:' /etc/group 2>/dev/null; then
+            if command -v groupdel >/dev/null 2>&1; then
+                as_root groupdel cdsm >/dev/null 2>&1 || true
+            elif command -v delgroup >/dev/null 2>&1; then
+                as_root delgroup cdsm >/dev/null 2>&1 || true
+            fi
+            if ! { getent group cdsm >/dev/null 2>&1 || grep -q '^cdsm:' /etc/group 2>/dev/null; }; then
+                ok "groupe cdsm supprimé"
+            else
+                warn "groupe cdsm non supprimé (utilisé ailleurs ?)"
+            fi
+        fi
+        if [ -d "$OPENSSL_PREFIX" ]; then
+            warn "OpenSSL statique conservé dans ${OPENSSL_PREFIX} (supprimez-le manuellement si souhaité)"
+        fi
+        printf '\n  %s%sDésinstallation terminée. À bientôt dans le cluster !%s\n\n' "$B" "$GR" "$R"
+    else
+        printf '\n  %s%sCluster(s) retiré(s). Les autres clusters restent opérationnels.%s\n\n' "$B" "$GR" "$R"
+    fi
+}
+
 main() {
     parse_args "$@"
     setup_ui
@@ -1265,6 +1494,11 @@ main() {
     setup_privileges
     mkdir -p /tmp
     TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cbash-install.XXXXXX")"
+
+    if [ "$UNINSTALL" -eq 1 ]; then
+        run_uninstall
+        return 0
+    fi
 
     section "1/4" "Détection de la machine"
     detect_os

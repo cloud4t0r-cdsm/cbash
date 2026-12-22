@@ -108,6 +108,51 @@ bash install.sh --plain                 # sans couleurs ni animations
 > Le script est disponible publiquement dans le miroir GitHub :
 > [`cloud4t0r-cdsm/cbash/install.sh`](https://github.com/cloud4t0r-cdsm/cbash/blob/main/install.sh).
 
+### Désinstallation : `install.sh --uninstall`
+
+L’installateur gère aussi le démontage complet ou partiel de l’installation :
+
+```sh
+# Désinstallation complète (demande confirmation)
+sudo bash install.sh --uninstall
+
+# Sans question (scripts / automatisation)
+sudo bash install.sh --uninstall --yes
+
+# Retirer uniquement un cluster, en conservant les binaires et les autres clusters
+sudo bash install.sh --uninstall --cluster moncluster --yes
+
+# Depuis GitHub sans télécharger le script
+curl -fsSL https://raw.githubusercontent.com/cloud4t0r-cdsm/cbash/main/install.sh \
+  | sudo bash -s -- --uninstall
+```
+
+Ce que fait `--uninstall` :
+
+- arrête, désactive et supprime le service du/des cluster(s) ciblé(s) et ses
+  intégrations d’init : systemd (`cbash-agent@<cluster>.socket` + `.service`),
+  OpenRC ou SysV init (`/etc/init.d/cbash-agent-<cluster>`), lanceur
+  `/usr/local/sbin/cbash-agent-<cluster>` et pidfile éventuel ;
+- supprime le socket `/run/cbash/<cluster>.sock`, le fichier
+  `/etc/cbash/<cluster>.env` et les scripts d’init associés ;
+- **si c’est le dernier cluster** (désinstallation complète) :
+  - retire les paquets RPM `cbash` + `libcdsm` (`dnf`/`yum`/`rpm`) ou, en
+    installation sources, les binaires, bibliothèques, en-têtes, complétion et
+    unités systemd installés ;
+  - supprime `/etc/tmpfiles.d/cbash.conf`, `/etc/cbash`, `/run/cbash`,
+    `/var/lib/cbash-agent`, les unités systemd résiduelles, le compte
+    `cdsm-agent` et le groupe `cdsm` ;
+  - conserve le préfixe OpenSSL statique `/opt/openssl-3.5.4` s’il a été
+    construit lors d’une installation depuis les sources (un avertissement
+    rappelle de le supprimer manuellement si souhaité) ;
+- si d’autres clusters restent configurés (`--cluster` ciblé), les binaires,
+  le compte `cdsm-agent`, le groupe `cdsm` et les autres services sont
+  conservés.
+
+Sans `--yes`, la désinstallation demande une confirmation interactive
+(`n` par défaut). Avec `--non-interactive` et sans `--yes`, elle refuse de
+continuer pour éviter une suppression accidentelle.
+
 Résumé :
 
 ```sh

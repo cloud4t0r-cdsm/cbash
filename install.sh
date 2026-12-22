@@ -21,7 +21,7 @@
 set -Eeuo pipefail
 
 REPO_ORG="cloud4t0r-cdsm"
-DEFAULT_TAG="v1.0.0"
+DEFAULT_TAG="v1.0.1"
 INSTALL_MODE="auto"       # auto | rpm | source
 VERSION_TAG=""
 NO_CONFIG=0
@@ -177,7 +177,7 @@ Sans option, le script choisit tout seul :
 Si cbash/cdsm-agent existent deja, ils sont mis a jour.
 
 Options :
-  --version TAG        version a installer (ex. v1.0.0 ; defaut : derniere release)
+  --version TAG        version a installer (ex. v1.0.1 ; defaut : derniere release)
   --from-rpm           forcer l'installation par les RPM GitHub
   --from-source        forcer l'installation depuis les sources
   --no-config          installer/mettre a jour sans configurer de cluster

@@ -3,7 +3,7 @@
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 
 Name:           cbash
-Version:        1.0.0
+Version:        1.0.1
 # Release générique : pas de balise de distribution, fichier sans suffixe .fcXX.
 Release:        1
 Summary:        Shared bash variables over libcdsm
@@ -64,6 +64,12 @@ make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
 %{_unitdir}/cbash-agent@.socket
 
 %changelog
+* Tue Dec 22 2026 Cloud4t0r <superbezo@hotmail.fr> - 1.0.1-1
+- Release 1.0.1 : installateur install.sh (RPM GitHub/sources, configuration
+  interactive, services systemd/OpenRC/SysV, --uninstall), selection
+  automatique de CBASH_SOCKET, messages multi-clusters, synchro GitHub
+  (miroir, releases RPM, issues, PR/MR), correctif du nom de variable
+  CDSM_AGENT_SYNC_TIMEOUT_MS et glyphe 0 de la banniere.
 * Thu Dec 17 2026 Cloud4t0r <superbezo@gmail.com> - 1.0.0-1
 - Release 1.0.0 : GC automatique des tombes, SUBSCRIBE/NOTIFY, reset LWW,
   RPM portables glibc 2.31 signes, terminfo statique (compatible Fedora/Rocky 9).

@@ -56,7 +56,7 @@ via `LISTEN_FDS` et ne recrée pas le socket.
 
 `ci/build_portable_rpm.sh` compile les binaires dans un conteneur **Debian 11
 (glibc 2.31)** (`buildpack-deps:bullseye`, sans APT) avec OpenSSL, zlib et
-libtinfo/termcap statiques, puis empaquette `cbash-1.0.0-1.x86_64.rpm` sur l'hôte avec
+libtinfo/termcap statiques, puis empaquette `cbash-1.0.1-1.x86_64.rpm` sur l'hôte avec
 `rpmbuild -bb` et `packaging/cbash.spec` (staging prébuilt, payload gzip). Le spec construit le
 shell patché avec `bash/build_patched.sh` et installe `/usr/bin/cbash`,
 `/usr/bin/cdsm-agent`, `/usr/lib64/cbash/sharedvars.so`, la complétion et les

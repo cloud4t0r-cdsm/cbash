@@ -24,7 +24,7 @@ téléchargés avec repli sur des miroirs GNU (FAU, IBCP, Dogado, NLUUG) si
 `BASH_TARBALLS` et `PATCH_BASES`. Le script applique
 `bash/cbash-cluster.patch` (`-p1`), compile bash et `sharedvars.so` contre les
 en-têtes patchés, et crée le lien `build/cbash`. `cbash --version` affiche
-`cbash 1.0.0@cloud4t0r` en plus de la version GNU bash.
+`cbash 1.0.1@cloud4t0r` en plus de la version GNU bash.
 
 Le patch ajoute :
 

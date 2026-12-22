@@ -12,8 +12,8 @@ automatiques.
 Le pipeline GitLab produit deux RPM dans les artifacts (`expire_in: never`) du
 job `rpm-job` :
 
-- `libcdsm-1.0.0-1.x86_64.rpm` (projet `cdsm/libcdsm`) ;
-- `cbash-1.0.0-1.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
+- `libcdsm-1.0.1-1.x86_64.rpm` (projet `cdsm/libcdsm`) ;
+- `cbash-1.0.1-1.x86_64.rpm` (projet `cdsm/cbash`), qui contient le
   shell `cbash`, l'agent `cdsm-agent`, le builtin `sharedvars.so`, la
   complétion et les unités systemd.
 
@@ -22,8 +22,8 @@ Packages** du projet (*Deploy > Package Registry*). Télécharger les deux
 paquets puis :
 
 ```sh
-sudo dnf install ./libcdsm-1.0.0-1.x86_64.rpm \
-                 ./cbash-1.0.0-1.x86_64.rpm
+sudo dnf install ./libcdsm-1.0.1-1.x86_64.rpm \
+                 ./cbash-1.0.1-1.x86_64.rpm
 # ou : sudo rpm -Uvh ... puis sudo ldconfig
 ```
 
@@ -51,7 +51,7 @@ Avant d'installer :
 ```sh
 curl -fsSL https://gitlab.cloud4t0r.freeddns.org/cdsm/libcdsm/-/raw/main/packaging/RPM-GPG-KEY-cloud4t0r.asc \
     | sudo rpm --import -
-rpm --checksig ./libcdsm-1.0.0-1.x86_64.rpm ./cbash-1.0.0-1.x86_64.rpm
+rpm --checksig ./libcdsm-1.0.1-1.x86_64.rpm ./cbash-1.0.1-1.x86_64.rpm
 ```
 
 La clé est aussi installée par `libcdsm` dans
@@ -263,7 +263,7 @@ Pour le shell de dev, l'auto-chargement utilise d'abord `$CBASH_BUILTIN`
 ```sh
 "$M4_CBASH" --version
 # GNU bash, version 5.3.15(1)-release (...)
-# cbash 1.0.0@cloud4t0r
+# cbash 1.0.1@cloud4t0r
 ```
 
 ## 5. Tombes, GC automatique et remise à zéro
@@ -342,5 +342,5 @@ et `make check-m4`.
 - `shared_sync` ou `shared_get` : ces commandes n'existent pas dans cbash ;
   utiliser directement la variable (`$FOO`) ou `shared_list`/`shared_status`.
 - Vérification RPM : importer `packaging/RPM-GPG-KEY-cloud4t0r.asc` avec
-  `rpm --import`, puis `rpm --checksig ./libcdsm-1.0.0-1.x86_64.rpm`
+  `rpm --import`, puis `rpm --checksig ./libcdsm-1.0.1-1.x86_64.rpm`
   (empreinte `96212C2ED364CDF09CDD09CAFF491709126ABD7C`).

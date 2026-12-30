@@ -317,7 +317,8 @@ deleted_at, name, value), entiers little-endian. Une tombe a `flags=1` et `value
 
 ## CI GitLab
 
-`.gitlab-ci.yml` définit cinq jobs : `build-job`, `unit-test-job`
+`.gitlab-ci.yml` définit six jobs : `build-job`, `lint-job` (`shellcheck`
+niveau warning + syntaxe Python), `unit-test-job`
 (`make check`, `make check-asan`, `make check-asan-agent`), `integration-job`
 (`check-agent`, `check-auth`, `check-socket`, `check-transport`),
 `m4-bash-patch-job` (construit bash patché depuis Savannah + patchs GNU, puis

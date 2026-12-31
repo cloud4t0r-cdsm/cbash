@@ -8,6 +8,7 @@ BUILD   := build
 LIB     := $(BUILD)/libcbashvars.a
 OBJS    := $(BUILD)/vars.o $(BUILD)/client.o
 TESTBIN := $(BUILD)/test_vars
+CLIENTBIN := $(BUILD)/test_client
 AGENT   := $(BUILD)/cdsm-agent
 BUILTIN := $(BUILD)/sharedvars.so
 BASH_INC := -I/usr/include/bash -I/usr/include/bash/include -I/usr/include/bash/builtins
@@ -31,7 +32,7 @@ DATADIR  ?= $(PREFIX)/share
 SYSTEMD_UNIT_DIR ?= /etc/systemd/system
 DESTDIR  ?=
 
-.PHONY: all check check-all check-m4 check-asan-m4 check-asan check-asan-agent check-auth \
+.PHONY: all check check-client check-all check-m4 check-asan-m4 check-asan check-asan-agent check-auth \
 	check-agent check-transport check-socket install install-cbash install-systemd clean
 
 all: $(LIB) $(AGENT) $(BUILTIN)
@@ -52,6 +53,11 @@ $(LIB): $(OBJS)
 $(TESTBIN): tests/test_vars.c $(LIB) include/cbash_vars.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) tests/test_vars.c -L$(BUILD) -lcbashvars -o $@
 
+$(CLIENTBIN): tests/test_client.c $(LIB) include/cbash_client.h include/cbash_rpc.h \
+		include/cbash_vars.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) tests/test_client.c -L$(BUILD) -lcbashvars \
+		-o $@ -lpthread
+
 $(AGENT): agent/agent.c $(LIB) include/cbash_vars.h include/cbash_rpc.h \
 		$(CDSM_DIR)/include/libcdsm.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CDSM_INC) agent/agent.c \
@@ -59,6 +65,9 @@ $(AGENT): agent/agent.c $(LIB) include/cbash_vars.h include/cbash_rpc.h \
 
 check: $(TESTBIN)
 	./$(TESTBIN)
+
+check-client: $(CLIENTBIN)
+	./$(CLIENTBIN)
 
 $(BUILTIN): builtin/sharedvars.c $(LIB) include/cbash_client.h include/cbash_rpc.h \
 		include/cbash_vars.h | $(BUILD)
@@ -94,7 +103,7 @@ check-asan-m4: $(AGENT) tests/test_m4_patch.sh
 		bash tests/test_m4_patch.sh "$(M4_BASH)" "$(M4_SHAREDVARS_ASAN)" ./$(AGENT); \
 	fi
 
-check-all: check check-asan check-agent check-socket check-transport check-auth
+check-all: check check-client check-asan check-agent check-socket check-transport check-auth
 
 install: all
 	install -D -m 0755 $(AGENT) $(DESTDIR)$(BINDIR)/cdsm-agent

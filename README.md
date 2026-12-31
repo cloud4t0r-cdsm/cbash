@@ -277,6 +277,7 @@ Décisions détaillées : [`docs/DESIGN_F1.md`](docs/DESIGN_F1.md),
 
 ```sh
 make check            # test_vars, 426 assertions attendues
+make check-client     # client RPC (faux serveur socketpair), PASS attendu
 make check-asan       # ASan + UBSan + LeakSanitizer
 make check-agent      # RPC agent, 99 assertions attendues
 make check-socket     # socket activation via systemd-socket-activate
@@ -295,6 +296,13 @@ make CDSM_DIR=../libcdsm check-asan-m4 M4_BASH="$M4_BASH" \
 
 Le transport lie `../libcdsm/build/src/.libs/libcdsm` par défaut
 (`CDSM_DIR=...` pour surcharger) ; construire `libcdsm` avant.
+
+Couverture : `ci/coverage.sh` (build `--coverage -O2 -g` dans `build-cov/`,
+`check`, `check-client`, `check-agent`, `check-socket`, `check-transport`,
+`check-auth` si root, puis résumé `gcov` via `ci/gcov_summary.py`). Mesure
+locale hors M4 : `libvars/vars.c` 96,0 %, `libvars/client.c` 98,3 %,
+`agent/agent.c` 81,1 % ; `builtin/sharedvars.c` n'est exercé que par le shell
+patché (`check-m4`, non inclus ici).
 
 Installation dans un staging (`DESTDIR`) :
 
@@ -317,12 +325,13 @@ deleted_at, name, value), entiers little-endian. Une tombe a `flags=1` et `value
 
 ## CI GitLab
 
-`.gitlab-ci.yml` définit six jobs : `build-job`, `lint-job` (`shellcheck`
+`.gitlab-ci.yml` définit sept jobs : `build-job`, `lint-job` (`shellcheck`
 niveau warning + syntaxe Python), `unit-test-job`
 (`make check`, `make check-asan`, `make check-asan-agent`), `integration-job`
-(`check-agent`, `check-auth`, `check-socket`, `check-transport`),
-`m4-bash-patch-job` (construit bash patché depuis Savannah + patchs GNU, puis
-`make check-m4` et `make check-asan-m4`) et `rpm-job` (construit
+(`check-agent`, `check-client`, `check-auth`, `check-socket`, `check-transport`),
+`coverage-job` (`ci/coverage.sh`, schedule planifié avec `CI_QUALITY=1`
+uniquement), `m4-bash-patch-job` (construit bash patché depuis Savannah +
+patchs GNU, puis `make check-m4` et `make check-asan-m4`) et `rpm-job` (construit
 `cbash-1.0.2-1.x86_64.rpm` (signé GPG, clé publique dans `packaging/RPM-GPG-KEY-cloud4t0r.asc`) dans `rpm/`, artifact `expire_in: never`,
 et l'uploade en Generic Package sur tag). Le RPM contient le shell `cbash`,
 l'agent, le builtin compilé contre les en-têtes patchés, la complétion et les

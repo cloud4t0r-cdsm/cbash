@@ -76,6 +76,7 @@ integration-job:
   stage: test
   script:
     - make CDSM_DIR="$LIBDSM_DIR" check-agent
+    - make CDSM_DIR="$LIBDSM_DIR" check-client
     - make CDSM_DIR="$LIBDSM_DIR" check-auth
     - make CDSM_DIR="$LIBDSM_DIR" check-socket
     - make CDSM_DIR="$LIBDSM_DIR" check-transport
@@ -86,6 +87,18 @@ integration-job:
       when: never
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Couverture de lignes (gcov) : make check + check-client + agent/transport
+# sur la bibliotheque/agent instrumentes. Schedule de qualite uniquement
+# (variable CI_QUALITY=1), comme le job coverage de libcdsm.
+coverage-job:
+  stage: test
+  script:
+    - ./ci/coverage.sh
+  tags:
+    - docker
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_QUALITY == "1"
 
 m4-bash-patch-job:
   stage: test

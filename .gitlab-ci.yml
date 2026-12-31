@@ -130,8 +130,11 @@ rpm-job:
     - if: $CI_COMMIT_TAG
 
 # Miroir GitHub : main sur push main, tags v* sur pipeline de tag.
+# needs: [] : le miroir demarre sans attendre les stages precedents, donc un
+# test rouge (ou un incident transitoire) ne bloque plus la synchro GitHub.
 github-mirror-job:
   stage: publish
+  needs: []
   variables:
     GIT_DEPTH: "0"
   before_script: []

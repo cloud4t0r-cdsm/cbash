@@ -301,8 +301,11 @@ Couverture : `ci/coverage.sh` (build `--coverage -O2 -g` dans `build-cov/`,
 `check`, `check-client`, `check-agent`, `check-socket`, `check-transport`,
 `check-auth` si root, puis résumé `gcov` via `ci/gcov_summary.py`). Mesure
 locale hors M4 : `libvars/vars.c` 96,0 %, `libvars/client.c` 98,3 %,
-`agent/agent.c` 81,1 % ; `builtin/sharedvars.c` n'est exercé que par le shell
-patché (`check-m4`, non inclus ici).
+`agent/agent.c` 81,1 %. Le builtin `builtin/sharedvars.c` est couvert via le
+shell patché : `M4_COVERAGE=1 sh bash/build_patched.sh` construit
+`sharedvars-bash53-cov.so`, `make check-m4 M4_BASH="$M4_BASH"
+M4_SHAREDVARS="$M4_SHAREDVARS_COV"` l'exécute, puis `ci/m4_coverage.sh` sort
+le résumé gcov (c'est ce que fait le job CI `m4-bash-patch-job`).
 
 Installation dans un staging (`DESTDIR`) :
 

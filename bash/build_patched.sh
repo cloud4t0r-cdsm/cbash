@@ -108,6 +108,17 @@ if [ "${SKIP_ASAN:-0}" != "1" ]; then
         "$ROOT/builtin/sharedvars.c" -o "$WORK/sharedvars-bash53-asan.so"
 fi
 
+# Variante instrumentee gcov du builtin (couverture de builtin/sharedvars.c
+# via ci/m4_coverage.sh). Ne couvre que sharedvars.c : libcbashvars.a reste
+# non instrumentee ici (couverte par ci/coverage.sh).
+if [ "${M4_COVERAGE:-0}" = "1" ]; then
+    cc -I"$ROOT/include" -std=c11 -Wall -Wextra -Werror \
+        -I"$WORK/build" -I"$WORK/bash-5.3" \
+        -I"$WORK/bash-5.3/include" -I"$WORK/bash-5.3/builtins" \
+        --coverage -O2 -g -fPIC -shared "$ROOT/builtin/sharedvars.c" \
+        -L"$ROOT/build" -lcbashvars -o "$WORK/sharedvars-bash53-cov.so"
+fi
+
 ln -sf bash "$WORK/build/cbash"
 
 cat > "$WORK/paths.env" <<EOF
@@ -115,5 +126,6 @@ M4_BASH=$WORK/build/bash
 M4_CBASH=$WORK/build/cbash
 M4_SHAREDVARS=$WORK/sharedvars-bash53.so
 M4_SHAREDVARS_ASAN=${WORK}/sharedvars-bash53-asan.so
+M4_SHAREDVARS_COV=$WORK/sharedvars-bash53-cov.so
 EOF
 cat "$WORK/paths.env"

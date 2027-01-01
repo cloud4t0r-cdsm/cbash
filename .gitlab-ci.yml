@@ -104,10 +104,12 @@ m4-bash-patch-job:
   stage: test
   script:
     - make CDSM_DIR="$LIBDSM_DIR"
-    - sh bash/build_patched.sh
+    - M4_COVERAGE=1 sh bash/build_patched.sh
     - . /tmp/cbash-m4/paths.env
     - make CDSM_DIR="$LIBDSM_DIR" check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS"
     - make CDSM_DIR="$LIBDSM_DIR" check-asan-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS_ASAN="$M4_SHAREDVARS_ASAN"
+    - make CDSM_DIR="$LIBDSM_DIR" check-m4 M4_BASH="$M4_BASH" M4_SHAREDVARS="$M4_SHAREDVARS_COV"
+    - ./ci/m4_coverage.sh
   tags:
     - docker
   rules:

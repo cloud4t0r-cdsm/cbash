@@ -183,6 +183,12 @@ cat >"$reset_script" <<EOF
 shared_export TORST=initial
 printf 'BEFORE=%s\n' "\${TORST-unset}"
 CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc -c 'shared_reset --yes'
+# Course possible : le NOTIFY du reset peut arriver apres le retour du shell
+# enfant et avant le prompt suivant du shell parent. Ce sleep laisse le thread
+# abonne de l'agent emettre la notification avant le hook de la commande
+# suivante (qui declenche le sync). Sans ce delai le test etait flaky
+# (echec constate une fois en CI sur pipeline 787).
+sleep 0.5
 printf 'AFTER=%s\n' "\${TORST-unset}"
 EOF
 out=$(CBASH_SOCKET="$SOCK" CBASH_BUILTIN="$SHAREDVARS" "$BASH_BIN" --noprofile --norc "$reset_script") || true

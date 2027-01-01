@@ -3,7 +3,7 @@
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 
 Name:           cbash
-Version:        1.0.2
+Version:        1.0.3
 # Release générique : pas de balise de distribution, fichier sans suffixe .fcXX.
 Release:        1
 Summary:        Shared bash variables over libcdsm
@@ -11,7 +11,7 @@ License:        GPL-3.0-only
 URL:            https://gitlab.cloud4t0r.freeddns.org/cdsm/cbash
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  gcc make patch curl git bison
-Requires:       libcdsm >= 1.0.2
+Requires:       libcdsm >= 1.0.3
 
 %{!?cdsm_dir:%global cdsm_dir ../libcdsm}
 
@@ -64,6 +64,9 @@ make install-systemd DESTDIR=%{buildroot} SYSTEMD_UNIT_DIR=%{_unitdir}
 %{_unitdir}/cbash-agent@.socket
 
 %changelog
+* Fri Jan 01 2027 Cloud4t0r <superbezo@hotmail.fr> - 1.0.3-1
+- Release 1.0.3 : reconstruit avec libcdsm 1.0.3 (protocole v9,
+  fragmentation des snapshots/deltas) ; Requires libcdsm >= 1.0.3.
 * Wed Dec 30 2026 Cloud4t0r <superbezo@hotmail.fr> - 1.0.2-1
 - Release 1.0.2 : reconstruit avec libcdsm 1.0.2 (protocole v8, delta sync) ;
   Requires libcdsm >= 1.0.2.

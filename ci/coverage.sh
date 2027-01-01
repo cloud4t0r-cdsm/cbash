@@ -17,7 +17,8 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-CDSM_DIR="${CDSM_DIR:-../libcdsm}"
+# En CI, le clone de libcdsm est dans $LIBDSM_DIR (../libcdsm-$CI_JOB_ID).
+CDSM_DIR="${CDSM_DIR:-${LIBDSM_DIR:-../libcdsm}}"
 # Chemin relatif a la racine (le Makefile prefixe ./ pour lancer les binaires).
 BUILD="${CDSM_COV_BUILD:-build-cov}"
 

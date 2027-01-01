@@ -94,7 +94,7 @@ integration-job:
 coverage-job:
   stage: test
   script:
-    - ./ci/coverage.sh
+    - CDSM_DIR="$LIBDSM_DIR" ./ci/coverage.sh
   tags:
     - docker
   rules:
